@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import io
 import os
 import shutil
 import struct
@@ -134,22 +135,19 @@ def convert_image(
         try:
             with Image.open(tmp_png) as img:
                 out_img = resize_char(img) if is_char else resize_bg(img)
-                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6)
+                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6 if optimize else 3)
             tmp_out.replace(dest)
         finally:
             tmp_png.unlink(missing_ok=True)
             tmp_out.unlink(missing_ok=True)
         return True
     if ext == ".png":
-        tmp_png = tmp_dir / f"{tag}.png"
-        tmp_png.write_bytes(raw)
         try:
-            with Image.open(tmp_png) as img:
+            with Image.open(io.BytesIO(raw)) as img:
                 out_img = resize_char(img) if is_char else resize_bg(img)
-                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6)
+                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6 if optimize else 3)
             tmp_out.replace(dest)
         finally:
-            tmp_png.unlink(missing_ok=True)
             tmp_out.unlink(missing_ok=True)
         return True
     return False
@@ -168,7 +166,10 @@ def main() -> int:
 
     t0 = time.monotonic()
     out = args.out or (args.work / "psp_data")
-    tlg2png = args.work / "bin" / "tlg2png"
+    tlg2png = args.work / "bin" / ("tlg2png.exe" if os.name == "nt" else "tlg2png")
+    if not tlg2png.is_file():
+        alt = args.work / "bin" / "tlg2png"
+        tlg2png = alt if alt.is_file() else args.work / "bin" / "tlg2png.exe"
     if not tlg2png.is_file():
         raise SystemExit(f"Missing {tlg2png} — compile tools/tlg2png.c first.")
 
@@ -221,11 +222,15 @@ def main() -> int:
         event_p: threading.Lock(),
         char_p: threading.Lock(),
     }
+    archive_handles: Dict[Path, object] = {}
 
     def read_xp3(ap: Path, entry: xp3_extract.Entry) -> bytes:
         with archive_locks[ap]:
-            with ap.open("rb") as fp:
-                return xp3_extract.read_entry(fp, entry)
+            fp = archive_handles.get(ap)
+            if fp is None:
+                fp = ap.open("rb", buffering=1024 * 1024)
+                archive_handles[ap] = fp
+            return xp3_extract.read_entry(fp, entry)
 
     def find_img(name: str, is_char: bool) -> Optional[Tuple[Path, xp3_extract.Entry]]:
         key = name.lower()
@@ -337,6 +342,11 @@ def main() -> int:
             print(f"  voices={n_voice}", flush=True)
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
+    for fp in archive_handles.values():
+        try:
+            fp.close()  # type: ignore[attr-defined]
+        except Exception:
+            pass
 
     solid_bg_count = 0
     filtered_missing_cg: List[str] = []

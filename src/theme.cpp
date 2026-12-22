@@ -31,19 +31,19 @@ const UiTheme kTwilightLaceTheme{
     {42, 32, 68, 255},     // muted wisteria plum
     {250, 248, 255, 255},  // soft pearl title
     {14, 14, 34, 180},
-    {244, 242, 252, 255},  // crisp ivory-lavender text
-    {184, 182, 214, 255},  // soft muted wisteria
+    {252, 250, 255, 255},  // crisp ivory-lavender text
+    {214, 214, 238, 255},  // clear luminous wisteria (readable on PSP LCD)
     {152, 194, 246, 255},  // serene moonlit blue
     {204, 174, 242, 255},  // hydrangea lavender
     {244, 218, 162, 255},  // champagne gold
     {154, 228, 196, 255},  // soft seafoam mint
     {238, 146, 162, 255},  // dusty rose alert
-    {64, 30, 44, 218},
-    {22, 26, 54, 222},     // frosted midnight glass
-    {140, 146, 204, 88},   // delicate inner lace border
-    {8, 8, 22, 100},
-    {26, 32, 64, 210},
-    {64, 72, 128, 236},
+    {64, 30, 44, 232},
+    {20, 24, 52, 242},     // crisp midnight glass
+    {140, 146, 204, 96},   // delicate inner lace border
+    {8, 8, 22, 110},
+    {26, 32, 64, 236},
+    {68, 78, 138, 248},
     {112, 118, 172, 190},
     {106, 118, 174, 165},
     {74, 80, 140, 220},
@@ -68,19 +68,19 @@ const UiTheme kSoraSummerTheme{
     {236, 244, 255, 255},  // luminous pearl horizon
     {255, 255, 255, 255},
     {36, 72, 152, 175},
-    {42, 48, 68, 255},     // delicate ink-charcoal (black ribbon feel)
-    {92, 108, 144, 255},   // soft slate blue
-    {64, 116, 206, 255},   // clear summer cerulean
-    {126, 116, 204, 255},  // hydrangea periwinkle
-    {198, 134, 62, 255},   // warm sunlight amber
-    {52, 154, 124, 255},   // gentle sage-mint
-    {190, 68, 96, 255},    // soft rose-crimson alert
-    {255, 242, 246, 232},
-    {252, 252, 255, 228},  // frosted lolita ivory glass
-    {146, 178, 232, 135},  // delicate lace hairline inner border
-    {36, 68, 140, 56},
-    {250, 252, 255, 224},
-    {68, 118, 206, 232},   // serene selected ribbon blue
+    {26, 32, 52, 255},     // crisp ink-charcoal (high contrast on PSP LCD)
+    {58, 72, 110, 255},    // crisp slate blue
+    {54, 104, 196, 255},   // clear summer cerulean
+    {112, 100, 194, 255},  // hydrangea periwinkle
+    {184, 118, 44, 255},   // warm sunlight amber
+    {38, 136, 106, 255},   // crisp sage-mint
+    {182, 54, 84, 255},    // crisp rose-crimson alert
+    {255, 242, 246, 244},
+    {252, 253, 255, 244},  // frosted lolita ivory glass
+    {146, 178, 232, 145},  // delicate lace hairline inner border
+    {36, 68, 140, 62},
+    {252, 253, 255, 244},
+    {58, 108, 198, 246},   // crisp selected ribbon blue
     {52, 58, 82, 185},     // delicate black-ribbon accent stripe
     {140, 172, 226, 195},
     {214, 228, 250, 240},
@@ -254,8 +254,8 @@ DisplayFontId step_display_font(DisplayFontId current, int delta) {
 
 const char *psp_bind_name(PspBindId id) {
     switch (id) {
-    case PspBindId::Cross: return "Cross (X)";
-    case PspBindId::Circle: return "Circle (O)";
+    case PspBindId::Cross: return "Cross";
+    case PspBindId::Circle: return "Circle";
     case PspBindId::Triangle: return "Triangle";
     case PspBindId::Square: return "Square";
     case PspBindId::LTrigger: return "L Trigger";
@@ -270,8 +270,8 @@ const char *psp_bind_short(PspBindId id) {
     switch (id) {
     case PspBindId::Cross: return "X";
     case PspBindId::Circle: return "O";
-    case PspBindId::Triangle: return "Tri";
-    case PspBindId::Square: return "Sq";
+    case PspBindId::Triangle: return "Triangle";
+    case PspBindId::Square: return "Square";
     case PspBindId::LTrigger: return "L";
     case PspBindId::RTrigger: return "R";
     case PspBindId::Start: return "START";

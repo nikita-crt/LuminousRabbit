@@ -5,6 +5,7 @@
 #include <SDL2/SDL.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -37,7 +38,7 @@ public:
         return gallery_chars_ ? char_images_ : bg_images_;
     }
 
-    [[nodiscard]] SDL_Texture *get_preview(const std::string &path, int &out_w, int &out_h);
+    [[nodiscard]] SDL_Texture *get_preview(const std::string &path, int &out_w, int &out_h, bool immediate = false);
 
     int audio_sel{};
     int audio_scroll{};
@@ -63,8 +64,13 @@ private:
 
     SDL_Texture *preview_tex_{};
     std::string preview_path_;
+    std::string pending_path_;
+    std::uint32_t pending_since_ms_{};
+    int preview_tex_w_{};
+    int preview_tex_h_{};
     int preview_w_{};
     int preview_h_{};
+    bool preview_failed_{};
 };
 
 void clamp_scroll(int sel, int &scroll, int count, int visible_rows);

@@ -389,10 +389,15 @@ void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEn
     draw_playlist(r, 270, 52, 192, 188, items, state, playing_name, museum, elapsed);
 
     // Bottom translucent forest-glass footer bar
-    ui_fill(r, 0, kScreenH - 22, kScreenW, 22, {20, 48, 42, 214});
-    ui_fill(r, 0, kScreenH - 22, kScreenW, 1, {136, 206, 164, 155});
-    st.draw_center(kScreenW / 2, kScreenH - 18, "X: Play / Pause    Square: Stop    Triangle: Filter    L / R: Room    O: Back",
-                   {236, 250, 244, 255}, 10, FontKind::Body);
+    ui_fill(r, 0, kScreenH - 22, kScreenW, 22, {20, 48, 42, 228});
+    ui_fill(r, 0, kScreenH - 22, kScreenW, 1, {136, 206, 164, 175});
+    ui_draw_prompt_bar_center(r, kScreenW / 2, kScreenH - 11, {
+        {ButtonIcon::Cross, "Play/Pause"},
+        {ButtonIcon::Square, "Stop"},
+        {ButtonIcon::Triangle, "Filter"},
+        {ButtonIcon::LR, "Room"},
+        {ButtonIcon::Circle, "Back"},
+    }, {244, 252, 248, 255}, 10, 10);
 }
 
 }  // namespace lr

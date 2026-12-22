@@ -358,13 +358,13 @@ void draw_slider_row(SDL_Renderer *r, int x, int y, int w, int h, const char *la
     st.draw(x + 25, y + (h - 14) / 2, label, txt_c, 11, lr::FontKind::Body);
 
     // Rounded slider track on the right half
-    const int lx = x + w - 186;
+    const int lx = x + w - 188;
     const int track_x = x + w - 146;
     const int track_w = 96;
     const int track_y = y + h / 2 - 2;
     const int rx = track_x + track_w + 8;
 
-    st.draw(lx, y + (h - 11) / 2, left_tag, muted_c, 9, lr::FontKind::Body);
+    st.draw(lx, y + (h - 13) / 2, left_tag, muted_c, 10, lr::FontKind::Body);
     lr::ui_fill_round_rect(r, track_x, track_y, track_w, 5, 2,
                            selected ? Color{255, 255, 255, 92} : t.divider);
     const float frac = (max_v > min_v) ? static_cast<float>(value - min_v) / static_cast<float>(max_v - min_v) : 0.f;
@@ -373,7 +373,7 @@ void draw_slider_row(SDL_Renderer *r, int x, int y, int w, int h, const char *la
                            selected ? Color{255, 255, 255, 228} : accent);
     lr::ui_fill_circle(r, knob_x, track_y + 2, 5, selected ? Color{255, 255, 255, 255} : t.panel_bg);
     lr::ui_fill_circle(r, knob_x, track_y + 2, 3, selected ? accent : accent);
-    st.draw(rx, y + (h - 11) / 2, right_tag, muted_c, 9, lr::FontKind::Body);
+    st.draw(rx, y + (h - 13) / 2, right_tag, muted_c, 10, lr::FontKind::Body);
 }
 
 void draw_toggle_row(SDL_Renderer *r, int x, int y, int w, int h, const char *label, bool checked, bool selected,
@@ -420,8 +420,8 @@ void draw_room_card(SDL_Renderer *r, int x, int y, int w, int h, const RoomInfo 
     } else {
         lr::ui_draw_diamond(r, x + w - 16, y + 16, 3, accent);
     }
-    lr::soft_text().draw(x + 14, y + 9, room.title, t.text, 13, lr::FontKind::Title);
-    lr::soft_text().draw(x + 14, y + 29, room.subtitle, t.muted, 10, lr::FontKind::Body);
+    lr::soft_text().draw(x + 14, y + 8, room.title, t.text, 14, lr::FontKind::Title);
+    lr::soft_text().draw(x + 14, y + 29, room.subtitle, t.muted, 11, lr::FontKind::Body);
 }
 
 void draw_fit_texture(SDL_Renderer *r, SDL_Texture *tex, int tw, int th, int bx, int by, int bw, int bh) {
@@ -443,15 +443,28 @@ void draw_scrollbar(SDL_Renderer *r, int x, int y, int h, int count, int scroll,
     lr::ui_fill_round_rect(r, x, thumb_y, 4, thumb_h, 2, g_theme->accent);
 }
 
-void draw_footer(SDL_Renderer *r, const char *text, const char *ver = nullptr) {
+void draw_footer_icons(SDL_Renderer *r, const std::vector<lr::PromptItem> &items, const char *ver = nullptr) {
     const auto &t = *g_theme;
     lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 22, t.footer_bg);
-    lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 1, {255, 255, 255, 68});
+    lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 1, {255, 255, 255, 78});
     if (ver != nullptr) {
-        lr::soft_text().draw(18, kScreenH - 18, text, t.footer_text, 10, lr::FontKind::Body);
-        lr::soft_text().draw(430, kScreenH - 18, ver, t.footer_ver, 10, lr::FontKind::Body);
+        lr::ui_draw_prompt_bar(r, 14, kScreenH - 11, items, t.footer_text, 10, 12);
+        lr::soft_text().draw(428, kScreenH - 18, ver, t.footer_ver, 10, lr::FontKind::Body);
     } else {
-        lr::soft_text().draw_center(kScreenW / 2, kScreenH - 18, text, t.footer_text, 10, lr::FontKind::Body);
+        lr::ui_draw_prompt_bar_center(r, kScreenW / 2, kScreenH - 11, items, t.footer_text, 10, 11);
+    }
+}
+
+lr::ButtonIcon bind_to_icon(lr::PspBindId id) {
+    switch (id) {
+    case lr::PspBindId::Cross: return lr::ButtonIcon::Cross;
+    case lr::PspBindId::Circle: return lr::ButtonIcon::Circle;
+    case lr::PspBindId::Triangle: return lr::ButtonIcon::Triangle;
+    case lr::PspBindId::Square: return lr::ButtonIcon::Square;
+    case lr::PspBindId::LTrigger: return lr::ButtonIcon::L;
+    case lr::PspBindId::RTrigger: return lr::ButtonIcon::R;
+    case lr::PspBindId::Start: return lr::ButtonIcon::Start;
+    default: return lr::ButtonIcon::Cross;
     }
 }
 
@@ -471,11 +484,12 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
     }
 
     constexpr int kRows = 7;
+    sel = std::max(0, std::min(sel, static_cast<int>(items.size()) - 1));
     lr::clamp_scroll(sel, scroll, static_cast<int>(items.size()), kRows);
 
     char hdr[64];
     std::snprintf(hdr, sizeof hdr, "%s  (%d / %zu)", mode_label, sel + 1, items.size());
-    st.draw(32, 64, hdr, accent, 10, lr::FontKind::Body);
+    st.draw(32, 63, hdr, accent, 11, lr::FontKind::Body);
     lr::ui_draw_lace_divider(r, 30, 81, 152, t.divider, accent);
 
     for (int row = 0; row < kRows; ++row) {
@@ -484,12 +498,12 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
         const bool is_sel = (idx == sel);
         const int ry = 87 + row * 20;
         const auto &entry = items[static_cast<std::size_t>(idx)];
-        if (is_sel) lr::ui_fill_round_rect(r, 28, ry - 1, 148, 17, 7, t.list_sel_bg);
+        if (is_sel) lr::ui_fill_round_rect(r, 28, ry - 1, 148, 18, 7, t.list_sel_bg);
         if (show_seen_mark && vn_for_seen != nullptr && vn_for_seen->is_cg_seen(entry.name)) {
-            lr::ui_fill_circle(r, 32, ry + 7, 2, t.mint);
+            lr::ui_fill_circle(r, 32, ry + 8, 2, t.mint);
         }
-        st.draw(show_seen_mark ? 39 : 36, ry + 1, truncate_str(entry.name, 17),
-                is_sel ? t.text : t.muted, 10, lr::FontKind::Body);
+        st.draw(show_seen_mark ? 39 : 36, ry, truncate_str(entry.name, 16),
+                is_sel ? t.text : t.muted, 11, lr::FontKind::Body);
     }
     draw_scrollbar(r, 180, 88, kRows * 20 - 4, static_cast<int>(items.size()), scroll, kRows);
 
@@ -499,11 +513,11 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
 
     const auto &cur = items[static_cast<std::size_t>(sel)];
     int tw = 0, th = 0;
-    SDL_Texture *tex = museum.get_preview(cur.path, tw, th);
+    SDL_Texture *tex = museum.get_preview(cur.path, tw, th, false);
     if (tex != nullptr) {
         draw_fit_texture(r, tex, tw, th, px + 3, py + 3, pw - 6, ph - 6);
         char meta[64];
-        std::snprintf(meta, sizeof meta, "%s  ·  %d × %d", truncate_str(cur.name, 22).c_str(), tw, th);
+        std::snprintf(meta, sizeof meta, "%s  ·  %d × %d", truncate_str(cur.name, 20).c_str(), tw, th);
         st.draw_center(px + pw / 2, py + ph + 4, meta, t.muted, 10, lr::FontKind::Body);
     } else {
         st.draw_center(px + pw / 2, py + ph / 2 - 6, "Unable to load image", t.warn, 11, lr::FontKind::Body);
@@ -513,15 +527,18 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
 void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items, int sel) {
     lr::ui_fill(r, 0, 0, kScreenW, kScreenH, {0, 0, 0, 255});
     if (items.empty()) return;
+    sel = std::max(0, std::min(sel, static_cast<int>(items.size()) - 1));
     const auto &cur = items[static_cast<std::size_t>(sel)];
     int tw = 0, th = 0;
-    SDL_Texture *tex = museum.get_preview(cur.path, tw, th);
+    SDL_Texture *tex = museum.get_preview(cur.path, tw, th, true);
     if (tex != nullptr) draw_fit_texture(r, tex, tw, th, 0, 0, kScreenW, kScreenH);
-    lr::ui_fill(r, 0, kScreenH - 20, kScreenW, 20, {12, 16, 36, 198});
+    lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 22, {12, 16, 36, 214});
     char bar[96];
-    std::snprintf(bar, sizeof bar, "%s (%d / %zu)   ·   D-Pad: Browse   X / O: Close", cur.name.c_str(),
-                  sel + 1, items.size());
-    lr::soft_text().draw_center(kScreenW / 2, kScreenH - 17, bar, {246, 248, 255, 255}, 10, lr::FontKind::Body);
+    std::snprintf(bar, sizeof bar, "%s (%d / %zu)", truncate_str(cur.name, 24).c_str(), sel + 1, items.size());
+    lr::soft_text().draw(14, kScreenH - 18, bar, {246, 248, 255, 255}, 10, lr::FontKind::Body);
+    lr::ui_draw_prompt_bar(r, 272, kScreenH - 11,
+                           {{lr::ButtonIcon::Dpad, "Browse"}, {lr::ButtonIcon::Circle, "Close"}},
+                           {246, 248, 255, 255}, 10, 12);
 }
 
 void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
@@ -529,14 +546,14 @@ void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEn
     lr::SoftText &st = lr::soft_text();
     lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
 
-    st.draw(36, 65, "Play Progress", t.accent, 11, lr::FontKind::Title);
-    st.draw(248, 65, "Local Converted Data", t.lavender, 11, lr::FontKind::Title);
+    st.draw(36, 65, "Play Progress", t.accent, 12, lr::FontKind::Title);
+    st.draw(248, 65, "Local Converted Data", t.lavender, 12, lr::FontKind::Title);
     lr::ui_draw_lace_divider(r, 34, 83, 412, t.divider, t.pearl);
 
     auto stat_pair = [&](int x, int y, const char *lbl, const char *val, Color vc) {
-        lr::ui_draw_diamond(r, x, y + 6, 2, accent);
-        st.draw(x + 9, y, lbl, t.muted, 10, lr::FontKind::Body);
-        st.draw(x + 92, y, val, vc, 10, lr::FontKind::Body);
+        lr::ui_draw_diamond(r, x, y + 7, 2, accent);
+        st.draw(x + 9, y, lbl, t.muted, 11, lr::FontKind::Body);
+        st.draw(x + 94, y, val, vc, 11, lr::FontKind::Body);
     };
     char buf[64];
 
@@ -1282,7 +1299,11 @@ int main(int, char **) {
             }
             st.draw_center(375, 217, "by nikita-crt", t.muted, 10, lr::FontKind::Body);
 
-            draw_footer(renderer, "D-Pad: Move    Confirm: Open    START: Museum", kVersion);
+            draw_footer_icons(renderer, {
+                {lr::ButtonIcon::Dpad, "Move"},
+                {bind_to_icon(ctrl_prefs.confirm), "Open"},
+                {lr::ButtonIcon::Start, "Museum"},
+            }, kVersion);
         } else if (screen == Screen::SaveLoad) {
             constexpr int kPerPage = 6;
             constexpr int kPageCount = lr::kSaveSlotCount / kPerPage;
@@ -1362,8 +1383,12 @@ int main(int, char **) {
                 }
             }
 
-            draw_footer(renderer, save_mode ? "Confirm: Save    Square: Delete    L / R: Page    Back: Return"
-                                            : "Confirm: Load    Square: Delete    L / R: Page    Back: Return");
+            draw_footer_icons(renderer, {
+                {bind_to_icon(ctrl_prefs.confirm), save_mode ? "Save" : "Load"},
+                {lr::ButtonIcon::Square, "Delete"},
+                {lr::ButtonIcon::LR, "Page"},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            });
         } else if (screen == Screen::Flowchart) {
             draw_title(22, 8, "Route Flowchart");
             lr::ui_fill_round_rect(renderer, 314, 12, 144, 18, 9, t.footer_bg);
@@ -1424,7 +1449,11 @@ int main(int, char **) {
                 }
             }
 
-            draw_footer(renderer, "D-Pad: Navigate    Confirm: Jump to Scene    Back: Return");
+            draw_footer_icons(renderer, {
+                {lr::ButtonIcon::Dpad, "Navigate"},
+                {bind_to_icon(ctrl_prefs.confirm), "Jump to Scene"},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            });
         } else if (screen == Screen::Museum) {
             draw_title(24, 10, "Digital Museum");
             draw_subtitle(26, 34, "No game files bundled  ·  local PC data only",
@@ -1436,7 +1465,12 @@ int main(int, char **) {
                 draw_room_card(renderer, 22 + col * 224, 58 + row * 60, 212, 51, kRooms[i], i == museum_sel);
             }
 
-            draw_footer(renderer, "D-Pad: Select    X: Enter    START: Flowchart    O: Back");
+            draw_footer_icons(renderer, {
+                {lr::ButtonIcon::Dpad, "Select"},
+                {bind_to_icon(ctrl_prefs.confirm), "Enter"},
+                {lr::ButtonIcon::Start, "Flowchart"},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            });
         } else if (screen == Screen::Room) {
             const RoomInfo &room = kRooms[museum_sel];
             const Color accent = room_accent(room.accent_slot);
@@ -1444,7 +1478,10 @@ int main(int, char **) {
             draw_title(24, 10, room.title);
             draw_subtitle(26, 34, room.subtitle, t.light_ui ? Color{242, 248, 255, 255} : accent);
 
-            const char *footer = "L / R: Switch room    O: Back to Museum";
+            std::vector<lr::PromptItem> footer_items = {
+                {lr::ButtonIcon::LR, "Switch room"},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            };
             if (museum_sel == kRoomHistory) {
                 lr::ui_draw_double_card(renderer, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner,
                                         t.panel_shadow);
@@ -1471,7 +1508,12 @@ int main(int, char **) {
                         std::snprintf(mtxt, sizeof mtxt, "Play: %s", movies[static_cast<std::size_t>(m)].title.c_str());
                         draw_button(renderer, mx, 186, 192, 28, mtxt, m == movie_sel, accent);
                     }
-                    footer = "Up/Dn: Movie    X: Play Movie    L / R: Room    O: Back";
+                    footer_items = {
+                        {lr::ButtonIcon::Dpad, "Movie"},
+                        {bind_to_icon(ctrl_prefs.confirm), "Play"},
+                        {lr::ButtonIcon::LR, "Room"},
+                        {bind_to_icon(ctrl_prefs.cancel), "Back"},
+                    };
                 }
             } else if (museum_sel == kRoomGallery) {
                 std::vector<lr::MuseumEntry> filtered;
@@ -1493,20 +1535,35 @@ int main(int, char **) {
                                   g_lbl, gallery_seen_only ? "No CGs unlocked yet." : "No converted images found in:",
                                   gallery_seen_only ? "Play scenes to unlock them!" : "data/bg/  or  data/char/",
                                   accent, &vn, !museum.gallery_chars_);
-                footer = "X: Zoom    Sq: BG/Char    Tri: All/Seen    L/R: Room    O: Back";
+                footer_items = {
+                    {bind_to_icon(ctrl_prefs.confirm), "Zoom"},
+                    {lr::ButtonIcon::Square, "BG/Char"},
+                    {lr::ButtonIcon::Triangle, "All/Seen"},
+                    {lr::ButtonIcon::LR, "Room"},
+                    {bind_to_icon(ctrl_prefs.cancel), "Back"},
+                };
             } else if (museum_sel == kRoomScripts) {
                 render_scripts_room(renderer, room, museum);
-                footer = "X: Open Route Flowchart    L / R: Room    O: Back";
+                footer_items = {
+                    {bind_to_icon(ctrl_prefs.confirm), "Flowchart"},
+                    {lr::ButtonIcon::LR, "Room"},
+                    {bind_to_icon(ctrl_prefs.cancel), "Back"},
+                };
             } else if (museum_sel == kRoomStats) {
                 render_stats_room(renderer, museum, vn, accent);
             } else if (museum_sel == kRoomCollection) {
                 render_image_room(renderer, museum, museum.collection(), museum.collection_sel,
                                   museum.collection_scroll, "Collection", "Put your own box / manual / disc scans in:",
                                   "ms0:/PSP/GAME/LuminousRabbit/collection/", accent);
-                footer = "Up / Down: Select    X: Fullscreen    L / R: Room    O: Back";
+                footer_items = {
+                    {lr::ButtonIcon::Dpad, "Select"},
+                    {bind_to_icon(ctrl_prefs.confirm), "Zoom"},
+                    {lr::ButtonIcon::LR, "Room"},
+                    {bind_to_icon(ctrl_prefs.cancel), "Back"},
+                };
             }
 
-            draw_footer(renderer, footer);
+            draw_footer_icons(renderer, footer_items);
         } else if (screen == Screen::PlayNotice) {
             draw_title(24, 14, "VN Engine Status");
             lr::ui_draw_double_card(renderer, 20, 58, 440, 166, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
@@ -1517,7 +1574,10 @@ int main(int, char **) {
             st.draw(38, 152, "1.  Run tools/kag_compile.py on your PC copy", t.text, 11, lr::FontKind::Body);
             st.draw(38, 170, "2.  Run tools/build_psp_data.py  ->  psp_data/", t.text, 11, lr::FontKind::Body);
             st.draw(38, 188, "3.  Copy psp_data/ as data/ beside EBOOT.PBP", t.text, 11, lr::FontKind::Body);
-            draw_footer(renderer, "X / O: Back");
+            draw_footer_icons(renderer, {
+                {bind_to_icon(ctrl_prefs.confirm), "Back"},
+                {bind_to_icon(ctrl_prefs.cancel), "Return"},
+            });
         } else if (screen == Screen::Settings) {
             draw_title(24, 10, "Settings");
             draw_button(renderer, 24, 48, 338, 26,
@@ -1538,9 +1598,8 @@ int main(int, char **) {
             draw_button(renderer, 24, 144, 338, 26, box_summary, setting_sel == 3, t.mint);
 
             char ctrl_summary[64];
-            std::snprintf(ctrl_summary, sizeof ctrl_summary, "Controls  (%s / %s · %s)",
-                          lr::psp_bind_short(ctrl_prefs.confirm), lr::psp_bind_short(ctrl_prefs.cancel),
-                          ctrl_prefs.confirm == lr::PspBindId::Circle ? "Japan" : "Western");
+            std::snprintf(ctrl_summary, sizeof ctrl_summary, "Controls  (%s)",
+                          ctrl_prefs.confirm == lr::PspBindId::Circle ? "Japan layout" : "Western layout");
             draw_button(renderer, 24, 176, 338, 26, ctrl_summary, setting_sel == 4, t.accent);
 
             // Soft theme swatch preview card
@@ -1566,36 +1625,51 @@ int main(int, char **) {
             st.draw_center(kScreenW / 2, 218, "Zero copyrighted assets in git  ·  Settings saved to data/ui.cfg",
                            t.muted, 10, lr::FontKind::Body);
 
-            draw_footer(renderer, "D-Pad: Select    Confirm / </>: Change    Back: Return");
+            draw_footer_icons(renderer, {
+                {lr::ButtonIcon::Dpad, "Select"},
+                {lr::ButtonIcon::Arrows, "Change"},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            });
         } else if (screen == Screen::ControlsSettings) {
             draw_title(22, 8, "Controls");
             lr::ui_fill_round_rect(renderer, 330, 12, 128, 18, 9, t.footer_bg);
             st.draw_center(394, 14, "Saved to data/ui.cfg", t.footer_text, 9, lr::FontKind::Body);
 
-            auto bind_row = [&](int idx, int y, const char *action, const char *val, Color accent) {
+            auto bind_row = [&](int idx, int y, const char *action, lr::PspBindId bind_id, Color accent) {
                 char line[72];
-                std::snprintf(line, sizeof line, "%s:   <  %s  >", action, val);
+                std::snprintf(line, sizeof line, "%s:   <  %s  >", action, lr::psp_bind_name(bind_id));
                 draw_button(renderer, 22, y, 436, 22, line, ctrl_sel == idx, accent);
+                lr::ui_draw_btn_icon(renderer, 432, y + 11, bind_to_icon(bind_id));
             };
-            bind_row(0, 38, "Confirm / Advance", lr::psp_bind_name(ctrl_prefs.confirm), t.accent);
-            bind_row(1, 63, "Cancel / Back", lr::psp_bind_name(ctrl_prefs.cancel), t.lavender);
-            bind_row(2, 88, "Hide Text Box", lr::psp_bind_name(ctrl_prefs.hide_ui), t.gold);
-            bind_row(3, 113, "Backlog (Log)", lr::psp_bind_name(ctrl_prefs.backlog), t.mint);
-            bind_row(4, 138, "Auto Mode", lr::psp_bind_name(ctrl_prefs.auto_mode), t.accent);
+            bind_row(0, 38, "Confirm / Advance", ctrl_prefs.confirm, t.accent);
+            bind_row(1, 63, "Cancel / Back", ctrl_prefs.cancel, t.lavender);
+            bind_row(2, 88, "Hide Text Box", ctrl_prefs.hide_ui, t.gold);
+            bind_row(3, 113, "Backlog (Log)", ctrl_prefs.backlog, t.mint);
+            bind_row(4, 138, "Auto Mode", ctrl_prefs.auto_mode, t.accent);
             draw_toggle_row(renderer, 22, 163, 436, 22, "Swap L / R Scene Skip", ctrl_prefs.swap_lr,
                             ctrl_sel == 5, t.lavender);
 
             const bool is_jp = (ctrl_prefs.confirm == lr::PspBindId::Circle);
             draw_button(renderer, 22, 193, 250, 26,
-                        is_jp ? "Preset:  Japan  (O / X)" : "Preset:  Western  (X / O)",
+                        is_jp ? "Preset:  Japan" : "Preset:  Western",
                         ctrl_sel == 6, t.gold);
+            lr::ui_draw_btn_icon(renderer, 228, 206, is_jp ? lr::ButtonIcon::Circle : lr::ButtonIcon::Cross);
+            lr::ui_draw_btn_icon(renderer, 248, 206, is_jp ? lr::ButtonIcon::Cross : lr::ButtonIcon::Circle);
             draw_button(renderer, 282, 193, 176, 26, "Reset Defaults", ctrl_sel == 7, t.warn);
 
-            draw_footer(renderer, "D-Pad: Select    </> or Confirm: Remap    Back: Return");
+            draw_footer_icons(renderer, {
+                {lr::ButtonIcon::Dpad, "Select"},
+                {lr::ButtonIcon::Arrows, "Remap"},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            });
         } else if (screen == Screen::TextBoxSettings) {
             draw_title(22, 6, "VN & Text Box Options");
-            lr::ui_fill_round_rect(renderer, 334, 10, 126, 18, 9, t.footer_bg);
-            st.draw_center(397, 12, "Up/Dn · </> · O: Back", t.footer_text, 9, lr::FontKind::Body);
+            lr::ui_fill_round_rect(renderer, 314, 9, 146, 20, 10, t.footer_bg);
+            lr::ui_draw_prompt_bar_center(renderer, 387, 19, {
+                {lr::ButtonIcon::Dpad, ""},
+                {lr::ButtonIcon::Arrows, ""},
+                {bind_to_icon(ctrl_prefs.cancel), "Back"},
+            }, t.footer_text, 10, 8);
 
             constexpr int kTotalRows = 14;
             constexpr int kVisRows = 4;

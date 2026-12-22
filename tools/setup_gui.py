@@ -135,6 +135,80 @@ def _compile_all_scripts(work_dir: Path, log: Callable[[str], None]) -> int:
     return compiled
 
 
+def is_removable_drive(path: Path) -> bool:
+    s = str(path).replace("\\", "/").lower()
+    if "/psp/game" in s or s.startswith("ms0:"):
+        return True
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            drive = path.resolve().anchor
+            if drive:
+                # DRIVE_REMOVABLE == 2
+                return ctypes.windll.kernel32.GetDriveTypeW(drive) == 2
+        except Exception:
+            pass
+    return False
+
+
+def fast_copy_tree(
+    src_root: Path,
+    dst_root: Path,
+    progress: Callable[[float, str], None],
+    check_cancel: Callable[[], None],
+    base_frac: float,
+    span_frac: float,
+    label: str,
+) -> tuple[int, int]:
+    """Sequential 1 MB buffered copy from fast local staging to destination (e.g. PSP USB)."""
+    files: list[tuple[Path, Path, int]] = []
+    total_bytes = 0
+    for dirpath, _dirnames, filenames in os.walk(src_root):
+        dp = Path(dirpath)
+        rel_dir = dp.relative_to(src_root)
+        target_dir = dst_root / rel_dir
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for fname in sorted(filenames):
+            sp = dp / fname
+            tp = target_dir / fname
+            sz = sp.stat().st_size
+            files.append((sp, tp, sz))
+            total_bytes += sz
+
+    copied_files = 0
+    copied_bytes = 0
+    total_files = max(1, len(files))
+    total_bytes_safe = max(1, total_bytes)
+    t_start = time.monotonic()
+    last_ui = t_start
+    buf_size = 1024 * 1024
+
+    for sp, tp, sz in files:
+        if tp.is_file() and tp.stat().st_size == sz:
+            copied_files += 1
+            copied_bytes += sz
+            continue
+        with sp.open("rb", buffering=buf_size) as fin, tp.open("wb", buffering=buf_size) as fout:
+            shutil.copyfileobj(fin, fout, length=buf_size)
+        copied_files += 1
+        copied_bytes += sz
+        now = time.monotonic()
+        if now - last_ui >= 0.25 or copied_files == total_files:
+            check_cancel()
+            last_ui = now
+            elapsed = max(0.01, now - t_start)
+            speed_mb = (copied_bytes / (1024 * 1024)) / elapsed
+            rem_bytes = max(0, total_bytes - copied_bytes)
+            eta_s = int(rem_bytes / max(1.0, copied_bytes / elapsed))
+            frac = base_frac + span_frac * (copied_bytes / total_bytes_safe)
+            progress(
+                frac,
+                f"{label} ({copied_files:,}/{total_files:,} files · {speed_mb:.1f} MB/s · ETA {eta_s}s)...",
+            )
+    return copied_files, copied_bytes
+
+
 def run_conversion(
     game_dir: Path,
     out_dir: Path,
@@ -159,6 +233,7 @@ def run_conversion(
     out_dir.mkdir(parents=True, exist_ok=True)
     data_out = out_dir / "data"
     data_out.mkdir(parents=True, exist_ok=True)
+    removable = is_removable_drive(out_dir)
 
     def check_cancel() -> None:
         if cancel_flag is not None and cancel_flag.is_set():
@@ -167,6 +242,13 @@ def run_conversion(
     t0 = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="luminous_rabbit_") as tmp_str:
         work = Path(tmp_str)
+        # Always convert & extract into fast local SSD/HDD staging first — writing 20,000+
+        # small files directly over PSP USB 2.0 is 10x–30x slower and triggers AV thrashing.
+        staged_data = work / "staged_data"
+        staged_data.mkdir(parents=True, exist_ok=True)
+        if removable:
+            log("Removable/PSP USB drive detected — converting locally first for speed, then copying!")
+
         (work / "bin").mkdir(parents=True, exist_ok=True)
         local_tlg = work / "bin" / tlg2png.name
         shutil.copy2(tlg2png, local_tlg)
@@ -192,8 +274,8 @@ def run_conversion(
         _compile_all_scripts(work, log)
         check_cancel()
 
-        progress(0.32, "Converting images, backgrounds, sprites, BGM & SFX...")
-        log("Running PSP asset builder (480x272)...")
+        progress(0.28, "Converting images, backgrounds, sprites, BGM & SFX (local SSD/HDD)...")
+        log("Running multi-threaded PSP asset builder (480x272)...")
         jobs = max(2, min(12, os.cpu_count() or 4))
         old_argv = sys.argv[:]
         try:
@@ -201,10 +283,9 @@ def run_conversion(
                 "build_psp_data.py",
                 "--game-dir", str(game_dir),
                 "--work", str(work),
-                "--out", str(data_out),
+                "--out", str(staged_data),
                 "--jobs", str(jobs),
             ]
-            # Intentionally handle voices separately below for crisp progress reporting.
             build_psp_data.main()
         finally:
             sys.argv = old_argv
@@ -212,35 +293,38 @@ def run_conversion(
 
         if include_voices and status.get("voice.xp3"):
             voice_p = game_dir / "voice.xp3"
-            voice_out = data_out / "voice"
+            voice_out = staged_data / "voice"
             voice_out.mkdir(parents=True, exist_ok=True)
             entries = [e for e in xp3_extract.open_xp3(voice_p) if Path(e.name).suffix.lower() == ".ogg"]
             total = max(1, len(entries))
-            progress(0.60, f"Extracting {total} voice lines...")
-            with voice_p.open("rb") as fp:
+            progress(0.50, f"Extracting {total:,} voice lines locally...")
+            # Skip already-present voices on destination so re-runs are near-instant.
+            existing_dst = data_out / "voice"
+            with voice_p.open("rb", buffering=4 * 1024 * 1024) as fp:
                 for i, entry in enumerate(entries, 1):
-                    if i % 400 == 0:
+                    if i % 500 == 0 or i == total:
                         check_cancel()
-                        frac = 0.60 + 0.25 * (i / total)
-                        progress(frac, f"Extracting voices ({i:,} / {total:,})...")
-                    dest = voice_out / f"{Path(entry.name).stem.lower()}.ogg"
-                    if not dest.is_file() or dest.stat().st_size == 0:
-                        dest.write_bytes(xp3_extract.read_entry(fp, entry))
-            log(f"Voices ready: {len(entries):,} .ogg files")
+                        frac = 0.50 + 0.18 * (i / total)
+                        progress(frac, f"Extracting voices locally ({i:,} / {total:,})...")
+                    fname = f"{Path(entry.name).stem.lower()}.ogg"
+                    if (existing_dst / fname).is_file() and (existing_dst / fname).stat().st_size > 0:
+                        continue
+                    (voice_out / fname).write_bytes(xp3_extract.read_entry(fp, entry))
+            log(f"Voices staged: {len(entries):,} .ogg files")
         elif include_voices:
             log("Note: voice.xp3 not found — skipped voices.")
 
         if include_movies:
             ffmpeg = find_ffmpeg()
             if ffmpeg is not None:
-                progress(0.88, "Converting opening movies (ffmpeg)...")
+                progress(0.70, "Converting opening movies (ffmpeg)...")
                 try:
                     import convert_movies
 
-                    movies_out = data_out / "movies"
+                    movies_out = staged_data / "movies"
                     parts_p = game_dir / "parts.xp3"
                     with tempfile.TemporaryDirectory(prefix="lr_mov_") as mtmp:
-                        with parts_p.open("rb") as fp:
+                        with parts_p.open("rb", buffering=1024 * 1024) as fp:
                             for entry in xp3_extract.open_xp3(parts_p):
                                 ep = Path(entry.name)
                                 if ep.suffix.lower() in (".mpg", ".mpeg") and ep.stem.lower() in ("sphere", "yosuga"):
@@ -253,6 +337,13 @@ def run_conversion(
                     log(f"Movie conversion skipped: {exc}")
             else:
                 log("ffmpeg not found — skipping opening movies (optional).")
+
+        copy_label = "Copying to PSP (USB)" if removable else "Writing final data/"
+        log(f"{copy_label}...")
+        n_copied, n_bytes = fast_copy_tree(
+            staged_data, data_out, progress, check_cancel, 0.74, 0.21, copy_label
+        )
+        log(f"Copied {n_copied:,} files ({n_bytes / (1024 * 1024):.1f} MB) -> {data_out}")
 
     progress(0.95, "Copying Luminous Rabbit binaries...")
     base = app_dir()
@@ -306,7 +397,7 @@ def launch_gui() -> int:
 
     root = tk.Tk()
     root.title("Luminous Rabbit Setup — Yosuga no Sora PSP & PC")
-    root.geometry("620x520")
+    root.geometry("640x548")
     root.resizable(False, False)
     root.configure(bg="#EAF2FF")
 
@@ -406,11 +497,30 @@ def launch_gui() -> int:
     lbl_check = tk.Label(card, textvariable=game_check_var, font=("Segoe UI", 8), fg=MUTED, bg=CARD)
     lbl_check.pack(anchor="w", pady=(2, 6), **pad)
 
+    out_check_var = tk.StringVar(value="")
+
+    def update_out_status(*_args) -> None:
+        raw = out_var.get().strip()
+        if not raw:
+            out_check_var.set("")
+            return
+        if is_removable_drive(Path(raw)):
+            out_check_var.set("USB/PSP detected: converts fast on PC first, then copies sequentially (tip: PC folder + SD reader is fastest for 17k voices)")
+            lbl_out_hint.configure(fg="#B06B1C")
+        else:
+            out_check_var.set("Local folder (fastest!) — copy EBOOT.PBP + data/ to ms0:/PSP/GAME/LuminousRabbit/ afterwards")
+            lbl_out_hint.configure(fg=MINT)
+
+    out_var.trace_add("write", update_out_status)
+
     tk.Label(card, text="2. Output Folder (ready for PSP / PPSSPP / PC)", font=("Segoe UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", pady=(4, 3), **pad)
     row2 = tk.Frame(card, bg=CARD)
     row2.pack(fill="x", **pad)
     tk.Entry(row2, textvariable=out_var, font=("Segoe UI", 9), fg=TEXT, bg="#F6F9FF", relief="solid", bd=1).pack(side="left", fill="x", expand=True, ipady=4)
     tk.Button(row2, text="Browse...", command=pick_out, bg="#DCE8FA", fg=TEXT, relief="flat", padx=12, pady=4, cursor="hand2").pack(side="left", padx=(8, 0))
+    lbl_out_hint = tk.Label(card, textvariable=out_check_var, font=("Segoe UI", 7), fg=MUTED, bg=CARD)
+    lbl_out_hint.pack(anchor="w", pady=(2, 2), **pad)
+    update_out_status()
 
     opts = tk.Frame(card, bg=CARD)
     opts.pack(fill="x", pady=(12, 6), **pad)

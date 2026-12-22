@@ -83,8 +83,13 @@ void Museum::destroy_preview() {
         preview_tex_ = nullptr;
     }
     preview_path_.clear();
+    pending_path_.clear();
+    pending_since_ms_ = 0;
+    preview_tex_w_ = 0;
+    preview_tex_h_ = 0;
     preview_w_ = 0;
     preview_h_ = 0;
+    preview_failed_ = false;
 }
 
 void Museum::refresh() {
@@ -111,37 +116,108 @@ void Museum::refresh() {
     else collection_sel = 0;
 }
 
-SDL_Texture *Museum::get_preview(const std::string &path, int &out_w, int &out_h) {
+SDL_Texture *Museum::get_preview(const std::string &path, int &out_w, int &out_h, bool immediate) {
     if (path.empty()) {
         destroy_preview();
         out_w = 0;
         out_h = 0;
         return nullptr;
     }
-    if (path == preview_path_ && preview_tex_ != nullptr) {
+    if (path == preview_path_) {
+        pending_path_.clear();
+        pending_since_ms_ = 0;
         out_w = preview_w_;
         out_h = preview_h_;
-        return preview_tex_;
+        return preview_failed_ ? nullptr : preview_tex_;
     }
-    destroy_preview();
+
+    // Debounce Memory Stick PNG decoding when scrolling quickly through BG/CG lists
+    // so rapid D-pad presses never thrash PSP RAM / VRAM.
+    constexpr std::uint32_t kDebounceMs = 180;
+    const std::uint32_t now = SDL_GetTicks();
+    if (!immediate) {
+        if (pending_path_ != path) {
+            pending_path_ = path;
+            pending_since_ms_ = now;
+        }
+        if (now - pending_since_ms_ < kDebounceMs) {
+            out_w = preview_w_;
+            out_h = preview_h_;
+            return preview_tex_;
+        }
+    }
+    pending_path_.clear();
+    pending_since_ms_ = 0;
+
     SDL_Surface *surf = IMG_Load(path.c_str());
     if (surf == nullptr) {
+        preview_path_ = path;
+        preview_failed_ = true;
+        preview_w_ = 0;
+        preview_h_ = 0;
         out_w = 0;
         out_h = 0;
         return nullptr;
     }
-    SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer_, surf);
-    if (tex != nullptr) {
-        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        preview_tex_ = tex;
+
+    // Safety guard for real PSP VRAM (~2 MB): skip oversized un-resized user images.
+    constexpr int kMaxDim = 1024;
+    if (surf->w <= 0 || surf->h <= 0 || surf->w > kMaxDim || surf->h > kMaxDim) {
+        SDL_FreeSurface(surf);
         preview_path_ = path;
-        preview_w_ = surf->w;
-        preview_h_ = surf->h;
+        preview_failed_ = true;
+        preview_w_ = 0;
+        preview_h_ = 0;
+        out_w = 0;
+        out_h = 0;
+        return nullptr;
     }
+
+    // Convert once to RGBA8888 and reuse the existing streaming texture when dimensions match
+    // (100% of converted BGs are 480x272) — eliminates PSP VRAM fragmentation completely.
+    SDL_Surface *rgba = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_ABGR8888, 0);
     SDL_FreeSurface(surf);
+    if (rgba == nullptr) {
+        preview_path_ = path;
+        preview_failed_ = true;
+        out_w = 0;
+        out_h = 0;
+        return nullptr;
+    }
+
+    if (preview_tex_ == nullptr || preview_tex_w_ != rgba->w || preview_tex_h_ != rgba->h) {
+        if (preview_tex_ != nullptr) {
+            SDL_DestroyTexture(preview_tex_);
+            preview_tex_ = nullptr;
+        }
+        preview_tex_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING,
+                                         rgba->w, rgba->h);
+        if (preview_tex_ != nullptr) {
+            SDL_SetTextureBlendMode(preview_tex_, SDL_BLENDMODE_BLEND);
+            preview_tex_w_ = rgba->w;
+            preview_tex_h_ = rgba->h;
+        } else {
+            preview_tex_w_ = 0;
+            preview_tex_h_ = 0;
+        }
+    }
+
+    if (preview_tex_ != nullptr) {
+        SDL_UpdateTexture(preview_tex_, nullptr, rgba->pixels, rgba->pitch);
+        preview_path_ = path;
+        preview_w_ = rgba->w;
+        preview_h_ = rgba->h;
+        preview_failed_ = false;
+    } else {
+        preview_path_ = path;
+        preview_w_ = 0;
+        preview_h_ = 0;
+        preview_failed_ = true;
+    }
+    SDL_FreeSurface(rgba);
     out_w = preview_w_;
     out_h = preview_h_;
-    return preview_tex_;
+    return preview_failed_ ? nullptr : preview_tex_;
 }
 
 }  // namespace lr

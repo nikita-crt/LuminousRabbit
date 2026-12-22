@@ -1086,7 +1086,11 @@ void VnEngine::render_backlog() const {
     ui_draw_double_card(renderer_, 12, 10, kScreenW - 24, kScreenH - 20, 12, bg, outer, inner, {14, 16, 36, 95});
     ui_draw_ribbon_bow(renderer_, 32, 25, title_c, light_theme_ ? Rgba{255, 255, 255, 255} : Rgba{255, 248, 232, 255});
     st.draw(46, 16, "Backlog", title_c, 15, FontKind::Title);
-    st.draw(198, 20, "Up/Dn: Select   X: Jump/Voice   O: Close", muted_c, 9, FontKind::Body);
+    ui_draw_prompt_bar(renderer_, 206, 25, {
+        {ButtonIcon::Dpad, "Select"},
+        {ButtonIcon::Cross, "Jump/Voice"},
+        {ButtonIcon::Circle, "Close"},
+    }, muted_c, 10, 12);
     ui_draw_lace_divider(renderer_, 24, 37, kScreenW - 48, line_c, outer);
 
     if (backlog_.empty()) {

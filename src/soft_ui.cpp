@@ -8,7 +8,7 @@
 namespace lr {
 namespace {
 
-constexpr std::size_t kMaxCacheEntries = 220;
+constexpr std::size_t kMaxCacheEntries = 140;
 
 void set_col(SDL_Renderer *r, Rgba c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
 
@@ -92,7 +92,7 @@ TTF_Font *SoftText::get_font(int size, FontKind kind) {
     if (rw == nullptr) return nullptr;
     TTF_Font *font = TTF_OpenFontRW(rw, 1, size);
     if (font != nullptr) {
-        TTF_SetFontHinting(font, TTF_HINTING_LIGHT);
+        TTF_SetFontHinting(font, TTF_HINTING_NORMAL);
         fonts_[key] = font;
     }
     return font;
@@ -286,6 +286,164 @@ void ui_draw_double_card(SDL_Renderer *r, int x, int y, int w, int h, int rad, R
     if (inner.a > 0 && w > 8 && h > 8) {
         ui_stroke_round_rect(r, x + 3, y + 3, w - 6, h - 6, std::max(1, rad - 2), inner);
     }
+}
+
+void ui_stroke_circle(SDL_Renderer *r, int cx, int cy, int rad, Rgba c) {
+    if (rad <= 0) return;
+    set_col(r, c);
+    // Midpoint circle outline with clean 1px thickness.
+    int x = rad, y = 0, err = 1 - rad;
+    while (x >= y) {
+        SDL_RenderDrawPoint(r, cx + x, cy + y);
+        SDL_RenderDrawPoint(r, cx + y, cy + x);
+        SDL_RenderDrawPoint(r, cx - y, cy + x);
+        SDL_RenderDrawPoint(r, cx - x, cy + y);
+        SDL_RenderDrawPoint(r, cx - x, cy - y);
+        SDL_RenderDrawPoint(r, cx - y, cy - x);
+        SDL_RenderDrawPoint(r, cx + y, cy - x);
+        SDL_RenderDrawPoint(r, cx + x, cy - y);
+        ++y;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            --x;
+            err += 2 * (y - x) + 1;
+        }
+    }
+}
+
+int ui_btn_icon_width(ButtonIcon icon) {
+    switch (icon) {
+    case ButtonIcon::Cross:
+    case ButtonIcon::Circle:
+    case ButtonIcon::Square:
+    case ButtonIcon::Triangle:
+    case ButtonIcon::Dpad:
+    case ButtonIcon::L:
+    case ButtonIcon::R:
+        return 14;
+    case ButtonIcon::LR:
+        return 24;
+    case ButtonIcon::Arrows:
+        return 22;
+    case ButtonIcon::Start:
+        return 32;
+    default:
+        return 14;
+    }
+}
+
+int ui_draw_btn_icon(SDL_Renderer *r, int x, int cy, ButtonIcon icon) {
+    const int w = ui_btn_icon_width(icon);
+    const int cx = x + w / 2;
+    const Rgba badge_bg{20, 26, 48, 228};
+    const Rgba badge_rim{235, 242, 255, 165};
+
+    auto draw_pill = [&](int px, int py, int pw, int ph, const char *txt, Rgba rim) {
+        ui_fill_round_rect(r, px, py, pw, ph, 5, badge_bg);
+        ui_stroke_round_rect(r, px, py, pw, ph, 5, rim);
+        const int tw = soft_text().measure_width(txt, 8, FontKind::Body);
+        soft_text().draw(px + (pw - tw) / 2, py + 2, txt, {250, 252, 255, 255}, 8, FontKind::Body);
+    };
+
+    switch (icon) {
+    case ButtonIcon::Cross: {
+        ui_fill_circle(r, cx, cy, 7, badge_bg);
+        ui_stroke_circle(r, cx, cy, 7, {126, 184, 255, 210});
+        set_col(r, {146, 202, 255, 255});
+        SDL_RenderDrawLine(r, cx - 3, cy - 3, cx + 3, cy + 3);
+        SDL_RenderDrawLine(r, cx - 2, cy - 3, cx + 3, cy + 2);
+        SDL_RenderDrawLine(r, cx - 3, cy - 2, cx + 2, cy + 3);
+        SDL_RenderDrawLine(r, cx + 3, cy - 3, cx - 3, cy + 3);
+        SDL_RenderDrawLine(r, cx + 2, cy - 3, cx - 3, cy + 2);
+        SDL_RenderDrawLine(r, cx + 3, cy - 2, cx - 2, cy + 3);
+        break;
+    }
+    case ButtonIcon::Circle: {
+        ui_fill_circle(r, cx, cy, 7, badge_bg);
+        ui_stroke_circle(r, cx, cy, 7, {255, 134, 156, 210});
+        ui_stroke_circle(r, cx, cy, 3, {255, 158, 176, 255});
+        ui_stroke_circle(r, cx, cy, 4, {255, 158, 176, 255});
+        break;
+    }
+    case ButtonIcon::Square: {
+        ui_fill_circle(r, cx, cy, 7, badge_bg);
+        ui_stroke_circle(r, cx, cy, 7, {236, 154, 218, 210});
+        set_col(r, {246, 174, 232, 255});
+        SDL_Rect sq{cx - 3, cy - 3, 7, 7};
+        SDL_RenderDrawRect(r, &sq);
+        break;
+    }
+    case ButtonIcon::Triangle: {
+        ui_fill_circle(r, cx, cy, 7, badge_bg);
+        ui_stroke_circle(r, cx, cy, 7, {108, 228, 182, 210});
+        set_col(r, {126, 240, 196, 255});
+        SDL_RenderDrawLine(r, cx, cy - 4, cx - 4, cy + 3);
+        SDL_RenderDrawLine(r, cx, cy - 3, cx - 3, cy + 3);
+        SDL_RenderDrawLine(r, cx, cy - 4, cx + 4, cy + 3);
+        SDL_RenderDrawLine(r, cx, cy - 3, cx + 3, cy + 3);
+        SDL_RenderDrawLine(r, cx - 4, cy + 3, cx + 4, cy + 3);
+        break;
+    }
+    case ButtonIcon::L:
+        draw_pill(x, cy - 7, w, 14, "L", badge_rim);
+        break;
+    case ButtonIcon::R:
+        draw_pill(x, cy - 7, w, 14, "R", badge_rim);
+        break;
+    case ButtonIcon::LR:
+        draw_pill(x, cy - 7, w, 14, "L/R", badge_rim);
+        break;
+    case ButtonIcon::Start:
+        draw_pill(x, cy - 7, w, 14, "START", {244, 218, 162, 220});
+        break;
+    case ButtonIcon::Arrows:
+        draw_pill(x, cy - 7, w, 14, "< / >", badge_rim);
+        break;
+    case ButtonIcon::Dpad: {
+        ui_fill_circle(r, cx, cy, 7, badge_bg);
+        ui_stroke_circle(r, cx, cy, 7, badge_rim);
+        ui_fill(r, cx - 1, cy - 4, 3, 9, {242, 246, 255, 255});
+        ui_fill(r, cx - 4, cy - 1, 9, 3, {242, 246, 255, 255});
+        break;
+    }
+    }
+    return w;
+}
+
+int ui_measure_prompt_bar(const std::vector<PromptItem> &items, int font_size, int item_gap) {
+    SoftText &st = soft_text();
+    int total = 0;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) total += item_gap;
+        total += ui_btn_icon_width(items[i].icon);
+        if (items[i].label != nullptr && items[i].label[0] != '\0') {
+            total += 4 + st.measure_width(items[i].label, font_size, FontKind::Body);
+        }
+    }
+    return total;
+}
+
+void ui_draw_prompt_bar(SDL_Renderer *r, int x, int cy, const std::vector<PromptItem> &items, Rgba text_col,
+                        int font_size, int item_gap) {
+    SoftText &st = soft_text();
+    int cur_x = x;
+    const int ty = cy - (font_size + 4) / 2;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) cur_x += item_gap;
+        cur_x += ui_draw_btn_icon(r, cur_x, cy, items[i].icon);
+        if (items[i].label != nullptr && items[i].label[0] != '\0') {
+            cur_x += 4;
+            st.draw(cur_x, ty, items[i].label, text_col, font_size, FontKind::Body);
+            cur_x += st.measure_width(items[i].label, font_size, FontKind::Body);
+        }
+    }
+}
+
+void ui_draw_prompt_bar_center(SDL_Renderer *r, int cx, int cy, const std::vector<PromptItem> &items, Rgba text_col,
+                               int font_size, int item_gap) {
+    const int w = ui_measure_prompt_bar(items, font_size, item_gap);
+    ui_draw_prompt_bar(r, cx - w / 2, cy, items, text_col, font_size, item_gap);
 }
 
 }  // namespace lr
