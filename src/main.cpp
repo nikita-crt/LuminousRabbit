@@ -13,6 +13,7 @@
 #include <SDL2/SDL_mixer.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -32,7 +33,81 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.4.0";
+constexpr const char *kVersion = "1.5.0";
+
+enum class GalleryCat {
+    AllCg = 0,
+    EventCg = 1,
+    Scenery = 2,
+    Unlocked = 3,
+    Sprites = 4,
+    Count = 5,
+};
+
+const char *gallery_cat_name(GalleryCat c) {
+    switch (c) {
+    case GalleryCat::AllCg: return "All CG";
+    case GalleryCat::EventCg: return "Event CG";
+    case GalleryCat::Scenery: return "Scenery";
+    case GalleryCat::Unlocked: return "Unlocked";
+    case GalleryCat::Sprites: return "Sprites";
+    default: return "All CG";
+    }
+}
+
+bool is_event_cg_entry(const std::string &name) {
+    if (name.size() >= 2) {
+        const char c0 = static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])));
+        const char c1 = static_cast<char>(std::tolower(static_cast<unsigned char>(name[1])));
+        if (c0 == 'e' && std::isalpha(static_cast<unsigned char>(c1))) return true;
+        if (c0 == 's' && c1 == 'p') return true;
+    }
+    return false;
+}
+
+std::vector<lr::MuseumEntry> filter_gallery(const lr::Museum &museum, const lr::VnEngine &vn, GalleryCat cat) {
+    if (cat == GalleryCat::Sprites) return museum.char_images();
+    const auto &bg = museum.bg_images();
+    if (cat == GalleryCat::AllCg) return bg;
+    std::vector<lr::MuseumEntry> out;
+    out.reserve(bg.size());
+    for (const auto &e : bg) {
+        if (cat == GalleryCat::EventCg && is_event_cg_entry(e.name)) out.push_back(e);
+        else if (cat == GalleryCat::Scenery && !is_event_cg_entry(e.name)) out.push_back(e);
+        else if (cat == GalleryCat::Unlocked && vn.is_cg_seen(e.name)) out.push_back(e);
+    }
+    return out;
+}
+
+struct MoviePrefetchJob {
+    std::string path;
+    std::vector<std::uint8_t> *out_bytes{};
+    int *out_frame{};
+    int target_frame{};
+    SDL_mutex *mtx{};
+};
+
+int SDLCALL movie_prefetch_worker(void *arg) {
+    MoviePrefetchJob *job = static_cast<MoviePrefetchJob *>(arg);
+    std::ifstream in(job->path, std::ios::binary | std::ios::ate);
+    std::vector<std::uint8_t> buf;
+    if (in) {
+        const std::streamsize sz = in.tellg();
+        if (sz > 0 && sz < 2 * 1024 * 1024) {
+            buf.resize(static_cast<std::size_t>(sz));
+            in.seekg(0);
+            if (!in.read(reinterpret_cast<char *>(buf.data()), sz)) buf.clear();
+        }
+    }
+    if (!buf.empty()) {
+        SDL_LockMutex(job->mtx);
+        *job->out_bytes = std::move(buf);
+        *job->out_frame = job->target_frame;
+        SDL_UnlockMutex(job->mtx);
+    }
+    delete job;
+    return 0;
+}
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -124,14 +199,24 @@ public:
         }
         auto it = cache_.find(bg_name);
         if (it != cache_.end()) return it->second;
-        if (cache_.size() >= 12u) clear();
-        const std::string path = data_dir + "/bg/" + bg_name + ".png";
+        if (cache_.size() >= 16u) clear();
+        const std::string path = (bg_name.find('/') != std::string::npos) ? bg_name : (data_dir + "/bg/" + bg_name + ".png");
         SDL_Surface *surf = IMG_Load(path.c_str());
         if (surf == nullptr) {
             cache_[bg_name] = nullptr;
             return nullptr;
         }
-        SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer_, surf);
+        // Keep thumbnails compact for real PSP VRAM (~2 MB) when browsing gallery grids.
+        SDL_Texture *tex = nullptr;
+        if (surf->w > 160 || surf->h > 100) {
+            SDL_Surface *small = SDL_CreateRGBSurfaceWithFormat(0, 100, 56, 32, SDL_PIXELFORMAT_ABGR8888);
+            if (small != nullptr) {
+                SDL_BlitScaled(surf, nullptr, small, nullptr);
+                tex = SDL_CreateTextureFromSurface(renderer_, small);
+                SDL_FreeSurface(small);
+            }
+        }
+        if (tex == nullptr) tex = SDL_CreateTextureFromSurface(renderer_, surf);
         SDL_FreeSurface(surf);
         cache_[bg_name] = tex;
         return tex;
@@ -524,7 +609,59 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
     }
 }
 
-void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items, int sel) {
+void render_image_grid(SDL_Renderer *r, ThumbCache &thumbs, const std::string &data_dir,
+                       const std::vector<lr::MuseumEntry> &items, int &sel, const char *mode_label,
+                       const char *empty_line1, const char *empty_line2, Color accent,
+                       const lr::VnEngine *vn_for_seen = nullptr, bool show_seen_mark = false) {
+    const auto &t = *g_theme;
+    lr::SoftText &st = lr::soft_text();
+    lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
+    if (items.empty()) {
+        st.draw_center(kScreenW / 2, 108, empty_line1, t.muted, 11, lr::FontKind::Body);
+        st.draw_center(kScreenW / 2, 128, empty_line2, t.gold, 11, lr::FontKind::Body);
+        return;
+    }
+    constexpr int kCols = 4;
+    constexpr int kRows = 2;
+    constexpr int kPerPage = kCols * kRows;
+    const int n = static_cast<int>(items.size());
+    sel = std::max(0, std::min(sel, n - 1));
+    const int page = sel / kPerPage;
+    const int pages = (n + kPerPage - 1) / kPerPage;
+
+    char hdr[64];
+    std::snprintf(hdr, sizeof hdr, "%s  ·  %d / %d  (Page %d/%d)", mode_label, sel + 1, n, page + 1, pages);
+    st.draw(32, 62, hdr, accent, 10, lr::FontKind::Body);
+
+    for (int i = 0; i < kPerPage; ++i) {
+        const int idx = page * kPerPage + i;
+        if (idx >= n) break;
+        const int c = i % kCols;
+        const int row = i / kCols;
+        const int cx = 30 + c * 107;
+        const int cy = 81 + row * 76;
+        const bool is_sel = (idx == sel);
+        const auto &e = items[static_cast<std::size_t>(idx)];
+
+        lr::ui_fill_round_rect(r, cx, cy, 100, 70, 6, is_sel ? t.btn_sel_bg : t.preview_bg);
+        SDL_Texture *tex = thumbs.get(data_dir, e.path);
+        if (tex != nullptr) {
+            SDL_Rect td{cx + 2, cy + 2, 96, 52};
+            SDL_RenderCopy(r, tex, nullptr, &td);
+        } else {
+            lr::ui_draw_diamond(r, cx + 50, cy + 28, 3, accent);
+        }
+        lr::ui_stroke_round_rect(r, cx, cy, 100, 70, 6, is_sel ? Color{255, 255, 255, 255} : t.btn_border_idle);
+        if (show_seen_mark && vn_for_seen != nullptr && vn_for_seen->is_cg_seen(e.name)) {
+            lr::ui_fill_circle(r, cx + 9, cy + 9, 3, t.mint);
+        }
+        st.draw_center(cx + 50, cy + 55, truncate_str(e.name, 12),
+                       is_sel ? Color{255, 255, 255, 255} : t.muted, 8, lr::FontKind::Body);
+    }
+}
+
+void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items,
+                               int sel, bool hide_hud, bool can_jump_scene, const std::string &toast_msg) {
     lr::ui_fill(r, 0, 0, kScreenW, kScreenH, {0, 0, 0, 255});
     if (items.empty()) return;
     sel = std::max(0, std::min(sel, static_cast<int>(items.size()) - 1));
@@ -532,13 +669,22 @@ void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::v
     int tw = 0, th = 0;
     SDL_Texture *tex = museum.get_preview(cur.path, tw, th, true);
     if (tex != nullptr) draw_fit_texture(r, tex, tw, th, 0, 0, kScreenW, kScreenH);
+    if (!toast_msg.empty()) {
+        const int tw_px = std::max(118, lr::soft_text().measure_width(toast_msg, 10, lr::FontKind::Body) + 24);
+        lr::ui_fill_round_rect(r, 12, 10, tw_px, 20, 10, {36, 136, 102, 230});
+        lr::soft_text().draw_center(12 + tw_px / 2, 13, toast_msg, {255, 255, 255, 255}, 10, lr::FontKind::Body);
+    }
+    if (hide_hud) return;
     lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 22, {12, 16, 36, 214});
     char bar[96];
-    std::snprintf(bar, sizeof bar, "%s (%d / %zu)", truncate_str(cur.name, 24).c_str(), sel + 1, items.size());
-    lr::soft_text().draw(14, kScreenH - 18, bar, {246, 248, 255, 255}, 10, lr::FontKind::Body);
-    lr::ui_draw_prompt_bar(r, 272, kScreenH - 11,
-                           {{lr::ButtonIcon::Dpad, "Browse"}, {lr::ButtonIcon::Circle, "Close"}},
-                           {246, 248, 255, 255}, 10, 12);
+    std::snprintf(bar, sizeof bar, "%s (%d/%zu)", truncate_str(cur.name, 16).c_str(), sel + 1, items.size());
+    lr::soft_text().draw(10, kScreenH - 18, bar, {246, 248, 255, 255}, 9, lr::FontKind::Body);
+    std::vector<lr::PromptItem> prompts;
+    prompts.push_back({lr::ButtonIcon::Dpad, "Browse"});
+    prompts.push_back({lr::ButtonIcon::Triangle, "UI"});
+    if (can_jump_scene) prompts.push_back({lr::ButtonIcon::Square, "Scene"});
+    prompts.push_back({lr::ButtonIcon::Circle, "Close"});
+    lr::ui_draw_prompt_bar(r, 168, kScreenH - 11, prompts, {246, 248, 255, 255}, 9, 8);
 }
 
 void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
@@ -647,6 +793,11 @@ int main(int argc, char **argv) {
     lr::ControlsPrefs ctrl_prefs{};
     lr::load_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
     g_theme = &lr::get_theme(theme_id);
+    auto apply_gui_font = [&]() {
+        lr::soft_text().set_gui_font(lr::display_font_kind(box_prefs.gui_font), box_prefs.gui_font_scale,
+                                       box_prefs.gui_style_titles);
+    };
+    apply_gui_font();
 
 #ifdef __PSP__
     scePowerSetClockFrequency(clock_333 ? 333 : 222, clock_333 ? 333 : 222, clock_333 ? 166 : 111);
@@ -685,7 +836,11 @@ int main(int argc, char **argv) {
     int slot_sel = 0;
     int slot_page = 0;
     bool save_mode = false;
-    bool gallery_seen_only = false;
+    GalleryCat gallery_cat = GalleryCat::AllCg;
+    bool gallery_grid = true;
+    bool zoom_hide_hud = false;
+    std::string gallery_toast;
+    float gallery_toast_until = 0.f;
     int flow_sel = 0;
     int movie_sel = 0;
     int active_movie_idx = -1;
@@ -694,6 +849,10 @@ int main(int argc, char **argv) {
     SDL_Texture *movie_tex = nullptr;
     int movie_tex_w = 0;
     int movie_tex_h = 0;
+    SDL_mutex *movie_mtx = SDL_CreateMutex();
+    SDL_Thread *movie_thread = nullptr;
+    std::vector<std::uint8_t> movie_next_bytes;
+    int movie_next_frame = -1;
     Mix_Music *movie_audio = nullptr;
     Screen save_return_screen = Screen::Main;
     Screen settings_return_screen = Screen::Main;
@@ -701,7 +860,14 @@ int main(int argc, char **argv) {
     std::string save_toast;
     float save_toast_until = 0.f;
 
+    auto wait_movie_thread = [&]() {
+        if (movie_thread != nullptr) {
+            SDL_WaitThread(movie_thread, nullptr);
+            movie_thread = nullptr;
+        }
+    };
     auto stop_movie = [&]() {
+        wait_movie_thread();
         if (movie_audio != nullptr) {
             Mix_HaltMusic();
             Mix_FreeMusic(movie_audio);
@@ -713,6 +879,8 @@ int main(int argc, char **argv) {
         }
         movie_tex_w = 0;
         movie_tex_h = 0;
+        movie_next_bytes.clear();
+        movie_next_frame = -1;
         active_movie_idx = -1;
         movie_last_frame = -1;
     };
@@ -977,29 +1145,42 @@ int main(int argc, char **argv) {
         } else if (screen == Screen::Room) {
             auto switch_room = [&](int delta) {
                 museum.fullscreen_ = false;
+                zoom_hide_hud = false;
+                thumb_cache.clear();
                 museum_sel = (museum_sel + delta + kRoomCount) % kRoomCount;
                 if (museum_sel != kRoomMusic) vn.stop_audio();
             };
 
-            auto build_gallery_view = [&]() -> std::vector<lr::MuseumEntry> {
-                const auto &src = museum.active_gallery();
-                if (!gallery_seen_only || museum.gallery_chars_) return src;
-                std::vector<lr::MuseumEntry> filtered;
-                for (const auto &e : src) {
-                    if (vn.is_cg_seen(e.name)) filtered.push_back(e);
-                }
-                return filtered;
-            };
-
             if (museum.fullscreen_ && (museum_sel == kRoomGallery || museum_sel == kRoomCollection)) {
-                const auto gallery_items = (museum_sel == kRoomGallery) ? build_gallery_view() : museum.collection();
+                const auto gallery_items = (museum_sel == kRoomGallery)
+                                               ? filter_gallery(museum, vn, gallery_cat)
+                                               : museum.collection();
                 int &sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
+                const bool can_jump = (museum_sel == kRoomGallery && gallery_cat != GalleryCat::Sprites);
                 if (!gallery_items.empty()) {
                     const int n = static_cast<int>(gallery_items.size());
                     if (pressed & (kBtnLeft | kBtnUp)) sel = (sel + n - 1) % n;
                     if (pressed & (kBtnRight | kBtnDown)) sel = (sel + 1) % n;
+                    if (pressed & kBtnL) sel = (sel + n - 10) % n;
+                    if (pressed & kBtnR) sel = (sel + 10) % n;
+                    if (pressed & kBtnTriangle) zoom_hide_hud = !zoom_hide_hud;
+                    if (can_jump && (pressed & kBtnSquare)) {
+                        const std::string target_cg = gallery_items[static_cast<std::size_t>(std::max(0, std::min(sel, n - 1)))].name;
+                        if (vn.jump_to_cg(target_cg)) {
+                            museum.fullscreen_ = false;
+                            zoom_hide_hud = false;
+                            vn.show_toast("Jumped to scene: " + target_cg);
+                            screen = Screen::Playing;
+                        } else {
+                            gallery_toast = "No script scene uses " + target_cg;
+                            gallery_toast_until = elapsed + 2.0f;
+                        }
+                    }
                 }
-                if (pressed & (act_ok | act_back)) museum.fullscreen_ = false;
+                if (pressed & (act_ok | act_back)) {
+                    museum.fullscreen_ = false;
+                    zoom_hide_hud = false;
+                }
             } else {
                 if (pressed & act_back) {
                     if (museum_sel == kRoomMusic) vn.stop_audio();
@@ -1054,24 +1235,38 @@ int main(int argc, char **argv) {
                     }
                 } else if (museum_sel == kRoomGallery || museum_sel == kRoomCollection) {
                     if (museum_sel == kRoomGallery && (pressed & kBtnSquare)) {
-                        museum.gallery_chars_ = !museum.gallery_chars_;
+                        const int next_c = (static_cast<int>(gallery_cat) + 1) % static_cast<int>(GalleryCat::Count);
+                        gallery_cat = static_cast<GalleryCat>(next_c);
+                        museum.gallery_chars_ = (gallery_cat == GalleryCat::Sprites);
                         museum.gallery_sel = 0;
                         museum.gallery_scroll = 0;
+                        thumb_cache.clear();
                     }
-                    if (museum_sel == kRoomGallery && (pressed & kBtnTriangle) && !museum.gallery_chars_) {
-                        gallery_seen_only = !gallery_seen_only;
-                        museum.gallery_sel = 0;
-                        museum.gallery_scroll = 0;
+                    if (pressed & kBtnTriangle) {
+                        gallery_grid = !gallery_grid;
+                        thumb_cache.clear();
                     }
-                    const auto items = (museum_sel == kRoomGallery) ? build_gallery_view() : museum.collection();
+                    const auto items = (museum_sel == kRoomGallery)
+                                           ? filter_gallery(museum, vn, gallery_cat)
+                                           : museum.collection();
                     int &sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
                     const int n = static_cast<int>(items.size());
                     if (n > 0) {
-                        if (pressed & kBtnUp) sel = (sel + n - 1) % n;
-                        if (pressed & kBtnDown) sel = (sel + 1) % n;
-                        if (pressed & kBtnLeft) sel = std::max(0, sel - 7);
-                        if (pressed & kBtnRight) sel = std::min(n - 1, sel + 7);
-                        if (pressed & act_ok) museum.fullscreen_ = true;
+                        if (gallery_grid) {
+                            if (pressed & kBtnLeft) sel = (sel + n - 1) % n;
+                            if (pressed & kBtnRight) sel = (sel + 1) % n;
+                            if (pressed & kBtnUp) sel = (sel + n - 4) % n;
+                            if (pressed & kBtnDown) sel = (sel + 4) % n;
+                        } else {
+                            if (pressed & kBtnUp) sel = (sel + n - 1) % n;
+                            if (pressed & kBtnDown) sel = (sel + 1) % n;
+                            if (pressed & kBtnLeft) sel = std::max(0, sel - 7);
+                            if (pressed & kBtnRight) sel = std::min(n - 1, sel + 7);
+                        }
+                        if (pressed & act_ok) {
+                            zoom_hide_hud = false;
+                            museum.fullscreen_ = true;
+                        }
                     }
                 } else {
                     if (pressed & kBtnLeft) switch_room(-1);
@@ -1110,7 +1305,7 @@ int main(int argc, char **argv) {
             }
             if (pressed & act_back) screen = settings_return_screen;
         } else if (screen == Screen::TextBoxSettings) {
-            constexpr int kBoxRows = 14;
+            constexpr int kBoxRows = 18;
             if (pressed & kBtnUp) box_sel = (box_sel + kBoxRows - 1) % kBoxRows;
             if (pressed & kBtnDown) box_sel = (box_sel + 1) % kBoxRows;
             int delta = 0;
@@ -1123,18 +1318,23 @@ int main(int argc, char **argv) {
                 case 1: box_prefs.effects_speed = std::max(1, std::min(5, box_prefs.effects_speed + delta)); break;
                 case 2: box_prefs.opacity_pct = lr::step_box_opacity(box_prefs.opacity_pct, delta); break;
                 case 3: box_prefs.text_speed = std::max(1, std::min(5, box_prefs.text_speed + delta)); break;
-                case 4: box_prefs.auto_speed = std::max(0, std::min(4, box_prefs.auto_speed + delta)); break;
-                case 5: box_prefs.display_font = lr::step_display_font(box_prefs.display_font, delta); break;
-                case 6: box_prefs.color_text = !box_prefs.color_text; break;
-                case 7: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
-                case 8: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
-                case 9: box_prefs.skip_read_only = !box_prefs.skip_read_only; break;
-                case 10: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
-                case 11: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
-                case 12: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
-                case 13: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
+                case 4: box_prefs.voice_sync = !box_prefs.voice_sync; break;
+                case 5: box_prefs.auto_speed = std::max(0, std::min(4, box_prefs.auto_speed + delta)); break;
+                case 6: box_prefs.display_font = lr::step_display_font(box_prefs.display_font, delta); break;
+                case 7: box_prefs.gui_font = lr::step_display_font(box_prefs.gui_font, delta); break;
+                case 8: box_prefs.gui_font_scale = std::max(0, std::min(3, box_prefs.gui_font_scale + delta)); break;
+                case 9: box_prefs.gui_style_titles = !box_prefs.gui_style_titles; break;
+                case 10: box_prefs.color_text = !box_prefs.color_text; break;
+                case 11: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
+                case 12: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
+                case 13: box_prefs.skip_read_only = !box_prefs.skip_read_only; break;
+                case 14: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
+                case 15: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
+                case 16: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
+                case 17: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
                 default: break;
                 }
+                apply_gui_font();
                 vn.set_textbox_prefs(box_prefs);
                 lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
             }
@@ -1224,28 +1424,56 @@ int main(int argc, char **argv) {
                 screen = Screen::Room;
             } else {
                 if (frame_idx != movie_last_frame) {
-                    char fpath[256];
-                    std::snprintf(fpath, sizeof fpath, "%s/frames/%05d.jpg", mv.dir.c_str(), frame_idx);
-                    SDL_Surface *surf = IMG_Load(fpath);
-                    if (surf != nullptr) {
-                        // Reuse ONE streaming texture for all frames to prevent PSP VRAM fragmentation.
-                        SDL_Surface *rgba = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_ABGR8888, 0);
-                        SDL_FreeSurface(surf);
-                        if (rgba != nullptr) {
-                            if (movie_tex == nullptr || movie_tex_w != rgba->w || movie_tex_h != rgba->h) {
-                                if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
-                                movie_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                                              SDL_TEXTUREACCESS_STREAMING, rgba->w, rgba->h);
-                                movie_tex_w = (movie_tex != nullptr) ? rgba->w : 0;
-                                movie_tex_h = (movie_tex != nullptr) ? rgba->h : 0;
-                            }
-                            if (movie_tex != nullptr) {
-                                SDL_UpdateTexture(movie_tex, nullptr, rgba->pixels, rgba->pitch);
-                            }
-                            SDL_FreeSurface(rgba);
+                    SDL_Surface *surf = nullptr;
+                    // Use background-prefetched JPEG bytes if they match the target frame (zero MS stall!).
+                    if (movie_thread != nullptr) {
+                        SDL_LockMutex(movie_mtx);
+                        const bool hit = (movie_next_frame == frame_idx && !movie_next_bytes.empty());
+                        SDL_UnlockMutex(movie_mtx);
+                        if (hit) {
+                            wait_movie_thread();
+                            SDL_RWops *rw = SDL_RWFromConstMem(movie_next_bytes.data(),
+                                                               static_cast<int>(movie_next_bytes.size()));
+                            if (rw != nullptr) surf = IMG_Load_RW(rw, 1);
+                            movie_next_bytes.clear();
+                            movie_next_frame = -1;
                         }
                     }
+                    if (surf == nullptr) {
+                        char fpath[256];
+                        std::snprintf(fpath, sizeof fpath, "%s/frames/%05d.jpg", mv.dir.c_str(), frame_idx);
+                        surf = IMG_Load(fpath);
+                    }
+                    if (surf != nullptr) {
+                        if (movie_tex == nullptr || movie_tex_w != surf->w || movie_tex_h != surf->h) {
+                            if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
+                            movie_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                                          SDL_TEXTUREACCESS_STREAMING, surf->w, surf->h);
+                            movie_tex_w = (movie_tex != nullptr) ? surf->w : 0;
+                            movie_tex_h = (movie_tex != nullptr) ? surf->h : 0;
+                        }
+                        if (movie_tex != nullptr) {
+                            // Convert straight into locked streaming texture memory — zero 522 KB temp surface!
+                            void *dst_pixels = nullptr;
+                            int dst_pitch = 0;
+                            if (SDL_LockTexture(movie_tex, nullptr, &dst_pixels, &dst_pitch) == 0) {
+                                SDL_ConvertPixels(surf->w, surf->h, surf->format->format, surf->pixels, surf->pitch,
+                                                  SDL_PIXELFORMAT_ABGR8888, dst_pixels, dst_pitch);
+                                SDL_UnlockTexture(movie_tex);
+                            }
+                        }
+                        SDL_FreeSurface(surf);
+                    }
                     movie_last_frame = frame_idx;
+
+                    // Pre-read next JPEG frame bytes from Memory Stick in parallel while this frame displays.
+                    const int next_idx = frame_idx + 1;
+                    if (next_idx <= mv.frames && movie_thread == nullptr) {
+                        char npath[256];
+                        std::snprintf(npath, sizeof npath, "%s/frames/%05d.jpg", mv.dir.c_str(), next_idx);
+                        auto *job = new MoviePrefetchJob{npath, &movie_next_bytes, &movie_next_frame, next_idx, movie_mtx};
+                        movie_thread = SDL_CreateThread(movie_prefetch_worker, "lr_mpref", job);
+                    }
                 }
                 SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
                 SDL_RenderClear(renderer);
@@ -1260,7 +1488,9 @@ int main(int argc, char **argv) {
                     }, {246, 248, 255, 255}, 10, 10);
                 }
                 SDL_RenderPresent(renderer);
-                SDL_Delay(8);
+                const std::uint32_t after_ms = SDL_GetTicks() - movie_start_ms;
+                const int target_next = static_cast<int>((after_ms * static_cast<std::uint32_t>(mv.fps)) / 1000u) + 1;
+                SDL_Delay(target_next > frame_idx ? 1 : 6);
                 continue;
             }
         }
@@ -1270,16 +1500,13 @@ int main(int argc, char **argv) {
             std::vector<lr::MuseumEntry> filtered;
             const std::vector<lr::MuseumEntry> *items_ptr = &museum.collection();
             if (museum_sel == kRoomGallery) {
-                const auto &src = museum.active_gallery();
-                if (gallery_seen_only && !museum.gallery_chars_) {
-                    for (const auto &e : src) if (vn.is_cg_seen(e.name)) filtered.push_back(e);
-                    items_ptr = &filtered;
-                } else {
-                    items_ptr = &src;
-                }
+                filtered = filter_gallery(museum, vn, gallery_cat);
+                items_ptr = &filtered;
             }
             const int sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
-            render_fullscreen_preview(renderer, museum, *items_ptr, sel);
+            const bool can_jump = (museum_sel == kRoomGallery && gallery_cat != GalleryCat::Sprites);
+            const std::string tmsg = (elapsed < gallery_toast_until) ? gallery_toast : std::string();
+            render_fullscreen_preview(renderer, museum, *items_ptr, sel, zoom_hide_hud, can_jump, tmsg);
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
@@ -1299,7 +1526,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.3.0",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.5.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -1545,29 +1772,29 @@ int main(int argc, char **argv) {
                     };
                 }
             } else if (museum_sel == kRoomGallery) {
-                std::vector<lr::MuseumEntry> filtered;
-                const std::vector<lr::MuseumEntry> *items_ptr = &museum.active_gallery();
-                if (gallery_seen_only && !museum.gallery_chars_) {
-                    for (const auto &e : museum.active_gallery()) {
-                        if (vn.is_cg_seen(e.name)) filtered.push_back(e);
-                    }
-                    items_ptr = &filtered;
-                }
-                char g_lbl[48];
-                if (museum.gallery_chars_) {
+                const auto filtered = filter_gallery(museum, vn, gallery_cat);
+                char g_lbl[64];
+                if (gallery_cat == GalleryCat::Sprites) {
                     std::snprintf(g_lbl, sizeof g_lbl, "Sprites");
                 } else {
                     std::snprintf(g_lbl, sizeof g_lbl, "%s · %zu seen",
-                                  gallery_seen_only ? "Unlocked" : "All CG", vn.seen_cg_count());
+                                  gallery_cat_name(gallery_cat), vn.seen_cg_count());
                 }
-                render_image_room(renderer, museum, *items_ptr, museum.gallery_sel, museum.gallery_scroll,
-                                  g_lbl, gallery_seen_only ? "No CGs unlocked yet." : "No converted images found in:",
-                                  gallery_seen_only ? "Play scenes to unlock them!" : "data/bg/  or  data/char/",
-                                  accent, &vn, !museum.gallery_chars_);
+                if (gallery_grid) {
+                    render_image_grid(renderer, thumb_cache, data_dir, filtered, museum.gallery_sel, g_lbl,
+                                      gallery_cat == GalleryCat::Unlocked ? "No CGs unlocked yet." : "No images found.",
+                                      gallery_cat == GalleryCat::Unlocked ? "Play scenes to unlock them!" : "data/bg/ or data/char/",
+                                      accent, &vn, gallery_cat != GalleryCat::Sprites);
+                } else {
+                    render_image_room(renderer, museum, filtered, museum.gallery_sel, museum.gallery_scroll,
+                                      g_lbl, gallery_cat == GalleryCat::Unlocked ? "No CGs unlocked yet." : "No converted images found in:",
+                                      gallery_cat == GalleryCat::Unlocked ? "Play scenes to unlock them!" : "data/bg/  or  data/char/",
+                                      accent, &vn, gallery_cat != GalleryCat::Sprites);
+                }
                 footer_items = {
                     {bind_to_icon(ctrl_prefs.confirm), "Zoom"},
-                    {lr::ButtonIcon::Square, "BG/Char"},
-                    {lr::ButtonIcon::Triangle, "All/Seen"},
+                    {lr::ButtonIcon::Square, "Category"},
+                    {lr::ButtonIcon::Triangle, gallery_grid ? "List" : "Grid"},
                     {lr::ButtonIcon::LR, "Room"},
                     {bind_to_icon(ctrl_prefs.cancel), "Back"},
                 };
@@ -1622,8 +1849,8 @@ int main(int argc, char **argv) {
             draw_button(renderer, 24, 112, 338, 26, theme_buf, setting_sel == 2, t.gold);
 
             char box_summary[64];
-            std::snprintf(box_summary, sizeof box_summary, "VN & Text Box Options  (%d%% · %s)",
-                          box_prefs.opacity_pct, lr::display_font_name(box_prefs.display_font));
+            std::snprintf(box_summary, sizeof box_summary, "Display, Fonts & Audio  (%s)",
+                          lr::gui_font_scale_name(box_prefs.gui_font_scale));
             draw_button(renderer, 24, 144, 338, 26, box_summary, setting_sel == 3, t.mint);
 
             char ctrl_summary[64];
@@ -1700,7 +1927,7 @@ int main(int argc, char **argv) {
                 {bind_to_icon(ctrl_prefs.cancel), "Back"},
             }, t.footer_text, 10, 8);
 
-            constexpr int kTotalRows = 14;
+            constexpr int kTotalRows = 18;
             constexpr int kVisRows = 4;
             lr::clamp_scroll(box_sel, box_scroll, kTotalRows, kVisRows);
 
@@ -1732,44 +1959,62 @@ int main(int argc, char **argv) {
                                     box_prefs.text_speed, 1, 5, sel, t.gold);
                     break;
                 case 4:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Voice & Text Sync", box_prefs.voice_sync, sel,
+                                    t.mint);
+                    break;
+                case 5:
                     draw_slider_row(renderer, 22, ry, 428, 22, "Auto Mode Speed", "Off", "Fast",
                                     box_prefs.auto_speed, 0, 4, sel, t.mint);
                     break;
-                case 5:
-                    std::snprintf(buf, sizeof buf, "Display Font:  <  %s  >",
+                case 6:
+                    std::snprintf(buf, sizeof buf, "Dialogue Font:  <  %s  >",
                                   lr::display_font_name(box_prefs.display_font));
                     draw_button(renderer, 22, ry, 428, 22, buf, sel, t.lavender);
                     break;
-                case 6:
-                    draw_toggle_row(renderer, 22, ry, 428, 22, "Color Text", box_prefs.color_text, sel, t.gold);
-                    break;
                 case 7:
-                    std::snprintf(buf, sizeof buf, "Box Color:  <  %s  >", lr::box_color_name(box_prefs.color));
+                    std::snprintf(buf, sizeof buf, "GUI Menu Font:  <  %s  >",
+                                  lr::display_font_name(box_prefs.gui_font));
                     draw_button(renderer, 22, ry, 428, 22, buf, sel, t.accent);
                     break;
                 case 8:
+                    std::snprintf(buf, sizeof buf, "GUI Font Size:  <  %s  >",
+                                  lr::gui_font_scale_name(box_prefs.gui_font_scale));
+                    draw_button(renderer, 22, ry, 428, 22, buf, sel, t.gold);
+                    break;
+                case 9:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Apply Font to Titles", box_prefs.gui_style_titles,
+                                    sel, t.lavender);
+                    break;
+                case 10:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Color Text", box_prefs.color_text, sel, t.gold);
+                    break;
+                case 11:
+                    std::snprintf(buf, sizeof buf, "Box Color:  <  %s  >", lr::box_color_name(box_prefs.color));
+                    draw_button(renderer, 22, ry, 428, 22, buf, sel, t.accent);
+                    break;
+                case 12:
                     std::snprintf(buf, sizeof buf, "Box Size:  <  %s  >", lr::box_size_name(box_prefs.size));
                     draw_button(renderer, 22, ry, 428, 22, buf, sel, t.mint);
                     break;
-                case 9:
+                case 13:
                     draw_toggle_row(renderer, 22, ry, 428, 22, "Skip Read Only", box_prefs.skip_read_only, sel, t.mint);
                     break;
-                case 10:
+                case 14:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_master);
                     draw_slider_row(renderer, 22, ry, 428, 22, "Master Volume", "0%", buf,
                                     box_prefs.vol_master, 0, 100, sel, t.accent);
                     break;
-                case 11:
+                case 15:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_bgm);
                     draw_slider_row(renderer, 22, ry, 428, 22, "BGM Volume", "0%", buf,
                                     box_prefs.vol_bgm, 0, 100, sel, t.lavender);
                     break;
-                case 12:
+                case 16:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_sfx);
                     draw_slider_row(renderer, 22, ry, 428, 22, "SFX Volume", "0%", buf,
                                     box_prefs.vol_sfx, 0, 100, sel, t.gold);
                     break;
-                case 13:
+                case 17:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_voice);
                     draw_slider_row(renderer, 22, ry, 428, 22, "Voice Volume", "0%", buf,
                                     box_prefs.vol_voice, 0, 100, sel, t.mint);
@@ -1796,6 +2041,7 @@ int main(int argc, char **argv) {
     }
 
     stop_movie();
+    if (movie_mtx != nullptr) SDL_DestroyMutex(movie_mtx);
     thumb_cache.clear();
     museum.destroy_preview();
     if (logo != nullptr) SDL_DestroyTexture(logo);

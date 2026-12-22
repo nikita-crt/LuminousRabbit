@@ -17,6 +17,7 @@
 #include <SDL2/SDL_mixer.h>
 
 #include <cstdint>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -135,7 +136,7 @@ public:
     void apply_volumes();
 
     bool start(bool resume = true);
-    bool load_scenario(const std::string &stem, std::size_t start_pc = 0);
+    bool load_scenario(const std::string &stem, std::size_t start_pc = 0, bool auto_run = true);
     bool play_file_bgm(const std::string &full_path, const std::string &label);
     bool play_file_se(const std::string &full_path, const std::string &label);
     void stop_audio();
@@ -160,6 +161,7 @@ public:
     }
     void toggle_ui() { ui_hidden_ = !ui_hidden_; }
     void step_scenario(int delta);
+    bool jump_to_cg(const std::string &cg_stem);
     void show_toast(const std::string &msg, float duration = 1.6f);
     void tick_playtime(float elapsed);
     void render(float elapsed);
@@ -200,6 +202,9 @@ private:
     void play_env_se(const std::string &name);
     void stop_env_se();
     void play_voice(const std::string &name);
+    void schedule_next_voice_prefetch();
+    void stop_voice_prefetch();
+    void ensure_cg_index();
     void clear_char_textures();
     void clear_prev_bg();
 
@@ -285,6 +290,8 @@ private:
     float line_done_elapsed_{-1.f};
     float last_skip_step_{-1.f};
     bool line_fully_shown_{true};
+    float last_voice_dur_sec_{0.f};
+    int lines_since_autosave_{0};
     bool auto_mode_{};
     bool skip_mode_{};
     std::string toast_msg_;
@@ -292,10 +299,20 @@ private:
 
     std::vector<CharSlot> chars_;
 
+    // CG -> (scenario, pc) lazy index for Museum "Jump to Scene"
+    bool cg_index_built_{};
+    std::map<std::string, std::pair<std::string, std::size_t>> cg_index_;
+
     // Audio mixer (BGM music, ch0=SFX, ch1=Voice, ch2=EnvSE ambient loop)
     bool audio_ready_{};
     PakArchive voice_pak_;
+    PakArchive prefetch_pak_;
     std::vector<std::uint8_t> voice_buf_;
+    SDL_mutex *prefetch_mtx_{};
+    SDL_Thread *prefetch_thread_{};
+    std::string prefetch_req_key_;
+    std::string prefetch_ready_key_;
+    Mix_Chunk *prefetch_ready_chunk_{};
     Mix_Music *bgm_{};
     std::string bgm_name_;
     Mix_Chunk *se_{};

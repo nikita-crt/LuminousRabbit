@@ -48,6 +48,27 @@ void SoftText::clear_cache() {
     cache_.clear();
 }
 
+void SoftText::set_gui_font(FontKind body_kind, int size_delta, bool apply_to_titles) {
+    size_delta = std::max(0, std::min(4, size_delta));
+    if (gui_body_kind_ == body_kind && gui_size_delta_ == size_delta && gui_apply_titles_ == apply_to_titles) {
+        return;
+    }
+    gui_body_kind_ = body_kind;
+    gui_size_delta_ = size_delta;
+    gui_apply_titles_ = apply_to_titles;
+    clear_cache();
+}
+
+int SoftText::eff_size(int base_size) const {
+    return std::max(8, std::min(22, base_size + gui_size_delta_));
+}
+
+FontKind SoftText::eff_kind(FontKind requested) const {
+    if (requested == FontKind::Title) return gui_apply_titles_ ? gui_body_kind_ : FontKind::Title;
+    if (requested == FontKind::Body) return gui_body_kind_;
+    return requested;
+}
+
 void SoftText::shutdown() {
     clear_cache();
     for (auto &kv : fonts_) {
@@ -125,8 +146,10 @@ const CachedGlyph *SoftText::get_cached(const std::string &text, int size, FontK
 }
 
 int SoftText::measure_width(const std::string &text, int size, FontKind kind) {
-    if (!ready_ || text.empty()) return static_cast<int>(text.size()) * (size * 6 / 10);
-    TTF_Font *font = get_font(size, kind);
+    const int s = eff_size(size);
+    const FontKind k = eff_kind(kind);
+    if (!ready_ || text.empty()) return static_cast<int>(text.size()) * (s * 6 / 10);
+    TTF_Font *font = get_font(s, k);
     if (font == nullptr) return 0;
     int w = 0, h = 0;
     if (TTF_SizeUTF8(font, text.c_str(), &w, &h) != 0) return 0;
@@ -134,7 +157,7 @@ int SoftText::measure_width(const std::string &text, int size, FontKind kind) {
 }
 
 void SoftText::draw(int x, int y, const std::string &text, Rgba col, int size, FontKind kind) {
-    const CachedGlyph *g = get_cached(text, size, kind, col);
+    const CachedGlyph *g = get_cached(text, eff_size(size), eff_kind(kind), col);
     if (g == nullptr || g->tex == nullptr) return;
     SDL_Rect dst{x, y, g->w, g->h};
     SDL_RenderCopy(renderer_, g->tex, nullptr, &dst);

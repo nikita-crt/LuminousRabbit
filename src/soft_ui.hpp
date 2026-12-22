@@ -70,6 +70,9 @@ public:
     bool init(SDL_Renderer *renderer);
     void shutdown();
     void clear_cache();
+    void set_gui_font(FontKind body_kind, int size_delta, bool apply_to_titles = false);
+    [[nodiscard]] int gui_size_delta() const { return gui_size_delta_; }
+    [[nodiscard]] FontKind gui_body_kind() const { return gui_body_kind_; }
 
     [[nodiscard]] bool ready() const { return ready_; }
 
@@ -85,9 +88,14 @@ public:
 private:
     TTF_Font *get_font(int size, FontKind kind);
     const CachedGlyph *get_cached(const std::string &text, int size, FontKind kind, Rgba col);
+    [[nodiscard]] int eff_size(int base_size) const;
+    [[nodiscard]] FontKind eff_kind(FontKind requested) const;
 
     SDL_Renderer *renderer_{};
     bool ready_{};
+    FontKind gui_body_kind_{FontKind::Body};
+    int gui_size_delta_{0};
+    bool gui_apply_titles_{false};
     std::map<std::pair<int, FontKind>, TTF_Font *> fonts_;
     std::map<TextCacheKey, CachedGlyph> cache_;
 };

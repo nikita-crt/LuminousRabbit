@@ -102,6 +102,12 @@ struct TextBoxPrefs {
     DisplayFontId display_font{DisplayFontId::OpenSans};
     bool color_text{true};     // subtle per-character dialogue tinting
     bool skip_read_only{true}; // Skip mode stops at unread lines
+    bool voice_sync{true};     // Sync text reveal timing to actual voice line duration
+
+    // Global GUI typography customization (applies across menus, museum, cards & dialogue)
+    DisplayFontId gui_font{DisplayFontId::OpenSans};
+    int gui_font_scale{1};     // 0=Small (+0), 1=Normal (+1), 2=Large (+2), 3=X-Large (+3)
+    bool gui_style_titles{false};
 
     // Independent volume mixer (0..100%)
     int vol_master{90};
@@ -150,6 +156,7 @@ const char *box_color_name(BoxColorId id);
 const char *box_size_name(BoxSizeId id);
 const char *display_font_name(DisplayFontId id);
 FontKind display_font_kind(DisplayFontId id);
+const char *gui_font_scale_name(int scale);
 const char *psp_bind_name(PspBindId id);
 const char *psp_bind_short(PspBindId id);
 PspBindId step_psp_bind(PspBindId current, int delta);

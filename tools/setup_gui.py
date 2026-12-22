@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -156,6 +156,43 @@ def apply_windows_update(
     return False
 
 
+def update_psp_eboot(
+    target_path: Path,
+    progress: Callable[[float, str], None],
+    log: Callable[[str], None],
+) -> tuple[str, Path]:
+    """Downloads ONLY the latest EBOOT.PBP (~6.6 MB) and replaces it on a connected PSP.
+
+    Leaves data/, voice.pak, movies, and all save files 100% untouched.
+    """
+    resolved, _is_psp = resolve_install_target(target_path)
+    resolved.mkdir(parents=True, exist_ok=True)
+    log(f"Checking latest EBOOT.PBP release for {resolved}...")
+    progress(0.05, "Checking GitHub Releases...")
+    info = check_latest_release()
+    if info is None or not info.get("eboot_url"):
+        raise RuntimeError("Could not find EBOOT.PBP in the latest GitHub Release.")
+    tag = info["tag"]
+    tmp_eboot = resolved / "EBOOT.PBP.tmp"
+    final_eboot = resolved / "EBOOT.PBP"
+    log(f"Downloading EBOOT.PBP ({tag})...")
+    download_file(info["eboot_url"], tmp_eboot, lambda f, m: progress(0.05 + f * 0.90, m), f"Downloading EBOOT.PBP ({tag})")
+    size = tmp_eboot.stat().st_size if tmp_eboot.is_file() else 0
+    if size < 100_000:
+        tmp_eboot.unlink(missing_ok=True)
+        raise RuntimeError(f"Downloaded EBOOT.PBP looks too small ({size} bytes).")
+    os.replace(tmp_eboot, final_eboot)
+    try:
+        # Flush to removable USB / PSP storage when supported.
+        if hasattr(os, "sync"):
+            os.sync()
+    except Exception:
+        pass
+    progress(1.0, f"PSP updated to {tag}!")
+    log(f"Updated {final_eboot} -> {tag} ({size / (1024 * 1024):.2f} MB). Saves & data/ kept intact!")
+    return tag, final_eboot
+
+
 def resource_dir() -> Path:
     if hasattr(sys, "_MEIPASS"):
         return Path(getattr(sys, "_MEIPASS"))
@@ -163,6 +200,9 @@ def resource_dir() -> Path:
 
 
 def app_dir() -> Path:
+    override = os.environ.get("LUMINOUS_RABBIT_APP_DIR")
+    if override and Path(override).is_dir():
+        return Path(override)
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
@@ -1146,9 +1186,17 @@ def launch_gui() -> int:
 
     def play_pc() -> None:
         p = Path(out_var.get().strip())
-        exe = p / ("LuminousRabbit.exe" if os.name == "nt" else "LuminousRabbit")
+        exe_name = "LuminousRabbit.exe" if os.name == "nt" else "LuminousRabbit"
+        exe = p / exe_name
+        if not exe.is_file():
+            exe = app_dir() / "pc_bin" / exe_name
         if exe.is_file():
-            subprocess.Popen([str(exe)], cwd=str(p))
+            env = os.environ.copy()
+            player_lib = app_dir().parent / "lib" / "player"
+            if os.name != "nt" and player_lib.is_dir():
+                old_ld = env.get("LD_LIBRARY_PATH", "")
+                env["LD_LIBRARY_PATH"] = f"{player_lib}:{old_ld}" if old_ld else str(player_lib)
+            subprocess.Popen([str(exe)], cwd=str(p), env=env)
 
     def start_convert() -> None:
         if busy["running"]:
@@ -1183,8 +1231,8 @@ def launch_gui() -> int:
                     busy["running"] = False
                     btn_go.configure(text="Convert & Prepare", bg=ACCENT)
                     btn_open.configure(state="normal")
-                    exe = final_dir / ("LuminousRabbit.exe" if os.name == "nt" else "LuminousRabbit")
-                    if exe.is_file():
+                    exe_name = "LuminousRabbit.exe" if os.name == "nt" else "LuminousRabbit"
+                    if (final_dir / exe_name).is_file() or (app_dir() / "pc_bin" / exe_name).is_file():
                         btn_play.configure(state="normal")
                     messagebox.showinfo(
                         "Luminous Rabbit",
@@ -1323,12 +1371,72 @@ def launch_gui() -> int:
     )
     btn_go.pack(side="left")
 
+    def start_update_psp() -> None:
+        if busy["running"]:
+            return
+        raw = out_var.get().strip()
+        roots = detect_psp_roots()
+        target = Path(raw) if raw else (roots[0] if roots else Path())
+        if not raw and not roots:
+            messagebox.showinfo(
+                "Update PSP",
+                "Connect your PSP in USB Mode first (or pick your PSP folder in field 2), then click 'Update PSP'.",
+            )
+            return
+        resolved, is_psp = resolve_install_target(target)
+        if not is_psp and roots:
+            if messagebox.askyesno(
+                "Update PSP",
+                f"Detected a connected PSP at:\n{roots[0]}\n\nUpdate EBOOT.PBP on that PSP instead of\n{resolved}?",
+            ):
+                resolved = roots[0] / "PSP" / "GAME" / "LuminousRabbit"
+        out_var.set(str(resolved))
+        if not messagebox.askyesno(
+            "Update PSP Game",
+            f"Download the latest EBOOT.PBP from GitHub Releases and install it to:\n\n{resolved / 'EBOOT.PBP'}\n\n"
+            "Your data/, voice.pak, movies, and all save files stay 100% untouched!",
+        ):
+            return
+        busy["running"] = True
+        btn_update_psp.configure(state="disabled", text="Updating...")
+        btn_go.configure(state="disabled")
+
+        def worker() -> None:
+            try:
+                tag, eboot_path = update_psp_eboot(resolved, set_progress, append_log)
+                root.after(0, lambda: (
+                    busy.__setitem__("running", False),
+                    btn_update_psp.configure(state="normal", text="Update PSP"),
+                    btn_go.configure(state="normal"),
+                    messagebox.showinfo(
+                        "PSP Updated!",
+                        f"Updated to {tag}!\n\n{eboot_path}\n\nSafely eject your PSP before unplugging USB.",
+                    ),
+                ))
+            except Exception as exc:
+                root.after(0, lambda: (
+                    busy.__setitem__("running", False),
+                    btn_update_psp.configure(state="normal", text="Update PSP"),
+                    btn_go.configure(state="normal"),
+                    append_log(f"PSP UPDATE ERROR: {exc}"),
+                    messagebox.showerror("PSP Update Failed", str(exc)),
+                ))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     btn_fix_main = tk.Button(
         btn_row, text="Check & Fix", command=open_troubleshooter,
         bg="#6A72C8", activebackground="#555CA8", fg="#FFFFFF", activeforeground="#FFFFFF",
-        font=("Segoe UI", 9, "bold"), relief="flat", padx=12, pady=7, cursor="hand2",
+        font=("Segoe UI", 9, "bold"), relief="flat", padx=11, pady=7, cursor="hand2",
     )
     btn_fix_main.pack(side="left", padx=(8, 0))
+
+    btn_update_psp = tk.Button(
+        btn_row, text="Update PSP", command=start_update_psp,
+        bg="#2E8BC0", activebackground="#226E9A", fg="#FFFFFF", activeforeground="#FFFFFF",
+        font=("Segoe UI", 9, "bold"), relief="flat", padx=11, pady=7, cursor="hand2",
+    )
+    btn_update_psp.pack(side="left", padx=(6, 0))
 
     btn_open = tk.Button(btn_row, text="Open Folder", command=open_out, bg="#DCE8FA", fg=TEXT, font=("Segoe UI", 9), relief="flat", padx=10, pady=7, state="disabled", cursor="hand2")
     btn_open.pack(side="right", padx=(8, 0))

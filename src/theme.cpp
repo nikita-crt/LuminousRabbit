@@ -299,6 +299,16 @@ void reset_controls_defaults(ControlsPrefs &ctrl) {
     ctrl = ControlsPrefs{};
 }
 
+const char *gui_font_scale_name(int scale) {
+    switch (scale) {
+    case 0: return "Compact";
+    case 1: return "Clear (+1)";
+    case 2: return "Large (+2)";
+    case 3: return "XL (+3)";
+    default: return "Clear (+1)";
+    }
+}
+
 int step_box_opacity(int current, int delta) {
     static const int kSteps[] = {25, 45, 65, 85, 100};
     constexpr int kCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));
@@ -394,6 +404,10 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "display_font=" << static_cast<int>(box.display_font) << '\n';
     out << "color_text=" << (box.color_text ? 1 : 0) << '\n';
     out << "skip_read_only=" << (box.skip_read_only ? 1 : 0) << '\n';
+    out << "voice_sync=" << (box.voice_sync ? 1 : 0) << '\n';
+    out << "gui_font=" << static_cast<int>(box.gui_font) << '\n';
+    out << "gui_font_scale=" << box.gui_font_scale << '\n';
+    out << "gui_style_titles=" << (box.gui_style_titles ? 1 : 0) << '\n';
     out << "vol_master=" << box.vol_master << '\n';
     out << "vol_bgm=" << box.vol_bgm << '\n';
     out << "vol_sfx=" << box.vol_sfx << '\n';
@@ -448,6 +462,15 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
             box.color_text = (std::atoi(line.c_str() + 11) != 0);
         } else if (line.rfind("skip_read_only=", 0) == 0) {
             box.skip_read_only = (std::atoi(line.c_str() + 15) != 0);
+        } else if (line.rfind("voice_sync=", 0) == 0) {
+            box.voice_sync = (std::atoi(line.c_str() + 11) != 0);
+        } else if (line.rfind("gui_font=", 0) == 0) {
+            const int v = std::atoi(line.c_str() + 9);
+            if (v >= 0 && v < static_cast<int>(DisplayFontId::Count)) box.gui_font = static_cast<DisplayFontId>(v);
+        } else if (line.rfind("gui_font_scale=", 0) == 0) {
+            box.gui_font_scale = std::max(0, std::min(3, std::atoi(line.c_str() + 15)));
+        } else if (line.rfind("gui_style_titles=", 0) == 0) {
+            box.gui_style_titles = (std::atoi(line.c_str() + 17) != 0);
         } else if (line.rfind("vol_master=", 0) == 0) {
             box.vol_master = std::max(0, std::min(100, std::atoi(line.c_str() + 11)));
         } else if (line.rfind("vol_bgm=", 0) == 0) {

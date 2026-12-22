@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <fstream>
+#include <memory>
 
 namespace lr {
 namespace {
@@ -184,6 +185,59 @@ void postmix_spectrum_cb(void *, Uint8 *stream, int len) {
     audio_spectrum_feed_pcm(reinterpret_cast<const std::int16_t *>(stream), frames, g_mix_channels, g_mix_freq);
 }
 
+// Yosuga no Sora sprite IDs are "c<char><outfit>_<expr><size>" (e.g. ca01_01m, ca02_01l).
+// Matching on the 2-char character code prevents old outfits/poses from sticking underneath.
+std::string char_slot_key(const std::string &name) {
+    if (name.size() >= 2 && name[0] == 'c' && std::isalpha(static_cast<unsigned char>(name[1]))) {
+        return name.substr(0, 2);
+    }
+    return name.substr(0, std::min<std::size_t>(4, name.size()));
+}
+
+bool is_event_cg_name(const std::string &lower_name) {
+    if (lower_name.size() >= 2 && lower_name[0] == 'e' && std::isalpha(static_cast<unsigned char>(lower_name[1]))) {
+        return true;
+    }
+    return lower_name.rfind("sp", 0) == 0;
+}
+
+float chunk_duration_sec(const Mix_Chunk *chunk) {
+    if (chunk == nullptr || chunk->alen == 0 || g_mix_freq <= 0 || g_mix_channels <= 0) return 0.f;
+    const float bytes_per_sec = static_cast<float>(g_mix_freq * g_mix_channels * 2);
+    return static_cast<float>(chunk->alen) / bytes_per_sec;
+}
+
+struct PrefetchJob {
+    PakArchive *pak{};
+    std::string data_dir;
+    std::string key;
+    SDL_mutex *mtx{};
+    std::string *ready_key{};
+    Mix_Chunk **ready_chunk{};
+};
+
+int SDLCALL voice_prefetch_worker(void *arg) {
+    std::unique_ptr<PrefetchJob> job(static_cast<PrefetchJob *>(arg));
+    std::vector<std::uint8_t> raw;
+    Mix_Chunk *chunk = nullptr;
+    if (job->pak != nullptr && job->pak->is_open() && job->pak->read(job->key, raw)) {
+        SDL_RWops *rw = SDL_RWFromConstMem(raw.data(), static_cast<int>(raw.size()));
+        if (rw != nullptr) chunk = Mix_LoadWAV_RW(rw, 1);
+    }
+    if (chunk == nullptr) {
+        const std::string path = job->data_dir + "/voice/" + job->key + ".ogg";
+        chunk = Mix_LoadWAV(path.c_str());
+    }
+    if (chunk == nullptr) return 0;
+
+    SDL_LockMutex(job->mtx);
+    if (*job->ready_chunk != nullptr) Mix_FreeChunk(*job->ready_chunk);
+    *job->ready_chunk = chunk;
+    *job->ready_key = job->key;
+    SDL_UnlockMutex(job->mtx);
+    return 0;
+}
+
 }  // namespace
 
 std::string format_playtime(std::uint64_t seconds) {
@@ -261,13 +315,15 @@ std::vector<std::string> wrap_text(const std::string &text, std::size_t max_cols
 VnEngine::VnEngine(SDL_Renderer *renderer, const std::string &data_dir)
     : renderer_(renderer), data_dir_(data_dir) {
     IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
-    if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) == 0) {
+    if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 1024) == 0) {
         audio_ready_ = true;
         Mix_AllocateChannels(4);
         Mix_QuerySpec(&g_mix_freq, &g_mix_fmt, &g_mix_channels);
         Mix_SetPostMix(postmix_spectrum_cb, nullptr);
     }
     voice_pak_.open(data_dir_ + "/voice.pak");
+    prefetch_pak_.open(data_dir_ + "/voice.pak");
+    prefetch_mtx_ = SDL_CreateMutex();
     std::ifstream order(data_dir_ + "/scripts/order.txt");
     for (std::string line; std::getline(order, line);) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
@@ -279,6 +335,11 @@ VnEngine::VnEngine(SDL_Renderer *renderer, const std::string &data_dir)
 }
 
 VnEngine::~VnEngine() {
+    stop_voice_prefetch();
+    if (prefetch_mtx_ != nullptr) {
+        SDL_DestroyMutex(prefetch_mtx_);
+        prefetch_mtx_ = nullptr;
+    }
     if (dirty_global_) save_global_data();
     save_read_hashes();
     stop_audio();
@@ -604,9 +665,9 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
     const float fade_t = (allow_fade && textbox_prefs_.screen_effects && !skip_mode_) ? last_elapsed_ : -1.f;
-    const std::string prefix = key.substr(0, std::min<std::size_t>(4, key.size()));
+    const std::string slot_key = char_slot_key(key);
     for (CharSlot &slot : chars_) {
-        if (slot.file.rfind(prefix, 0) == 0) {
+        if (char_slot_key(slot.file) == slot_key) {
             if (slot.texture != nullptr) SDL_DestroyTexture(slot.texture);
             slot = CharSlot{key, tex, x, y, w, h, order, fade_t, x, y, x, y, -1.f, 0.5f, false};
             std::sort(chars_.begin(), chars_.end(),
@@ -651,11 +712,11 @@ void VnEngine::clear_chars(const std::string &id) {
         clear_char_textures();
         return;
     }
-    const std::string prefix = lower_str(id).substr(0, std::min<std::size_t>(4, id.size()));
+    const std::string slot_key = char_slot_key(lower_str(id));
     bool removed = false;
     chars_.erase(std::remove_if(chars_.begin(), chars_.end(),
                                 [&](CharSlot &slot) {
-                                    if (slot.file.rfind(prefix, 0) == 0) {
+                                    if (char_slot_key(slot.file) == slot_key) {
                                         if (slot.texture != nullptr) SDL_DestroyTexture(slot.texture);
                                         removed = true;
                                         return true;
@@ -736,11 +797,74 @@ void VnEngine::stop_env_se() {
     env_se_name_.clear();
 }
 
+void VnEngine::stop_voice_prefetch() {
+    if (prefetch_thread_ != nullptr) {
+        SDL_WaitThread(prefetch_thread_, nullptr);
+        prefetch_thread_ = nullptr;
+    }
+    if (prefetch_mtx_ != nullptr) {
+        SDL_LockMutex(prefetch_mtx_);
+        if (prefetch_ready_chunk_ != nullptr) {
+            Mix_FreeChunk(prefetch_ready_chunk_);
+            prefetch_ready_chunk_ = nullptr;
+        }
+        prefetch_ready_key_.clear();
+        prefetch_req_key_.clear();
+        SDL_UnlockMutex(prefetch_mtx_);
+    }
+}
+
+void VnEngine::schedule_next_voice_prefetch() {
+    if (!audio_ready_ || skip_mode_ || prefetch_mtx_ == nullptr) return;
+    // Peek ahead for the next spoken line in this scenario.
+    std::string next_voice;
+    for (std::size_t i = pc_; i < ops_.size() && i < pc_ + 24u; ++i) {
+        const Instruction &ins = ops_[i];
+        if (ins.opcode == OP_TEXT && ins.args.size() >= 3) {
+            const std::string v = lower_str(str(ins.args[1]));
+            if (!v.empty()) {
+                next_voice = v;
+                break;
+            }
+        } else if (ins.opcode == OP_CHANGE || ins.opcode == OP_START_SELECT) {
+            break;
+        }
+    }
+    if (next_voice.empty() || next_voice == prefetch_req_key_) return;
+
+    if (prefetch_thread_ != nullptr) {
+        SDL_WaitThread(prefetch_thread_, nullptr);
+        prefetch_thread_ = nullptr;
+    }
+    prefetch_req_key_ = next_voice;
+    auto *job = new PrefetchJob{&prefetch_pak_, data_dir_, next_voice, prefetch_mtx_, &prefetch_ready_key_,
+                                &prefetch_ready_chunk_};
+    prefetch_thread_ = SDL_CreateThread(voice_prefetch_worker, "lr_vpref", job);
+}
+
 void VnEngine::play_voice(const std::string &name) {
+    last_voice_dur_sec_ = 0.f;
     if (!audio_ready_ || name.empty() || skip_mode_) return;
     const std::string key = lower_str(name);
     Mix_Chunk *chunk = nullptr;
-    if (voice_pak_.is_open() && voice_pak_.read(key, voice_buf_)) {
+
+    // Grab pre-decoded chunk if background prefetcher already finished it (0 ms latency!).
+    if (prefetch_mtx_ != nullptr && prefetch_req_key_ == key) {
+        if (prefetch_thread_ != nullptr) {
+            SDL_WaitThread(prefetch_thread_, nullptr);
+            prefetch_thread_ = nullptr;
+        }
+        SDL_LockMutex(prefetch_mtx_);
+        if (prefetch_ready_key_ == key && prefetch_ready_chunk_ != nullptr) {
+            chunk = prefetch_ready_chunk_;
+            prefetch_ready_chunk_ = nullptr;
+            prefetch_ready_key_.clear();
+        }
+        SDL_UnlockMutex(prefetch_mtx_);
+        prefetch_req_key_.clear();
+    }
+
+    if (chunk == nullptr && voice_pak_.is_open() && voice_pak_.read(key, voice_buf_)) {
         SDL_RWops *rw = SDL_RWFromConstMem(voice_buf_.data(), static_cast<int>(voice_buf_.size()));
         if (rw != nullptr) chunk = Mix_LoadWAV_RW(rw, 1);
     }
@@ -754,6 +878,7 @@ void VnEngine::play_voice(const std::string &name) {
         Mix_FreeChunk(voice_chunk_);
     }
     voice_chunk_ = chunk;
+    last_voice_dur_sec_ = chunk_duration_sec(voice_chunk_);
     apply_volumes();
     Mix_PlayChannel(kChVoice, voice_chunk_, 0);
 }
@@ -763,7 +888,7 @@ void VnEngine::replay_voice() {
     else show_toast("No voice file");
 }
 
-bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc) {
+bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc, bool auto_run) {
     const std::string resolved = resolve_scenario_name(stem);
     std::vector<std::uint8_t> bytes;
     const std::string path = data_dir_ + "/scripts/" + resolved + ".lrvn";
@@ -819,8 +944,15 @@ bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc) {
     ui_hidden_ = false;
     blackout_ = false;
     tone_type_.clear();
-    if (start_pc == 0) clear_char_textures();
-    run_until_pause();
+    if (start_pc == 0) {
+        clear_char_textures();
+        clear_prev_bg();
+        flash_active_ = false;
+        cam_from_x_ = cam_from_y_ = cam_to_x_ = cam_to_y_ = 0;
+        cam_start_ = -1.f;
+    }
+    lines_since_autosave_ = 0;
+    if (auto_run) run_until_pause();
     return true;
 }
 
@@ -851,15 +983,24 @@ void VnEngine::run_until_pause() {
                     show_toast("Unread line — skip paused");
                 }
                 if (!voice_.empty()) play_voice(voice_);
-                else if (audio_ready_) Mix_HaltChannel(kChVoice);
-                line_start_elapsed_ = last_elapsed_;
+                else {
+                    last_voice_dur_sec_ = 0.f;
+                    if (audio_ready_) Mix_HaltChannel(kChVoice);
+                }
+                schedule_next_voice_prefetch();
+                // Start typewriter clock on the first rendered frame AFTER audio starts playing.
+                line_start_elapsed_ = -1.f;
                 line_done_elapsed_ = -1.f;
                 line_fully_shown_ = skip_mode_ || (text_speed_cps(textbox_prefs_.text_speed) <= 0.f);
                 waiting_ = true;
             }
             break;
         case OP_CG:
-            if (!ins.args.empty()) set_bg(str(ins.args[0]), true);
+            if (!ins.args.empty()) {
+                const std::string cg = str(ins.args[0]);
+                if (is_event_cg_name(lower_str(cg))) clear_char_textures();
+                set_bg(cg, true);
+            }
             break;
         case OP_CHAR:
             if (ins.args.size() >= 4)
@@ -1041,7 +1182,10 @@ void VnEngine::advance() {
     }
     waiting_ = false;
     run_until_pause();
-    save_progress();
+    if (++lines_since_autosave_ >= 10) {
+        lines_since_autosave_ = 0;
+        save_progress();
+    }
 }
 
 void VnEngine::step_scenario(int delta) {
@@ -1054,8 +1198,94 @@ void VnEngine::step_scenario(int delta) {
         }
     }
     idx = (idx + delta + static_cast<int>(scenarios_.size())) % static_cast<int>(scenarios_.size());
+    stop_voice_prefetch();
+    stop_audio();
+    clear_prev_bg();
+    clear_char_textures();
+    flash_active_ = false;
+    cam_from_x_ = cam_from_y_ = cam_to_x_ = cam_to_y_ = 0;
+    cam_start_ = -1.f;
+    pending_choices_.clear();
+    choosing_ = false;
+    skip_mode_ = false;
     load_scenario(scenarios_[static_cast<std::size_t>(idx)], 0);
     save_progress();
+}
+
+void VnEngine::ensure_cg_index() {
+    if (cg_index_built_) return;
+    cg_index_built_ = true;
+    std::vector<std::uint8_t> bytes;
+    for (const std::string &sc : scenarios_) {
+        const std::string path = data_dir_ + "/scripts/" + sc + ".lrvn";
+        if (!read_file_bytes(path, bytes) || bytes.size() < 16u) continue;
+        if (std::memcmp(bytes.data(), "LRVN", 4) != 0 || rd32(bytes.data() + 4) != 1u) continue;
+        const std::uint32_t op_count = rd32(bytes.data() + 8);
+        std::size_t pos = 16u;
+        std::vector<std::pair<std::size_t, std::uint32_t>> cg_ops;
+        bool ok = true;
+        for (std::uint32_t i = 0; i < op_count; ++i) {
+            if (pos + 4u > bytes.size()) { ok = false; break; }
+            const std::uint8_t op = bytes[pos];
+            const std::uint8_t argc = bytes[pos + 1];
+            pos += 4u;
+            if (pos + argc * 4u > bytes.size()) { ok = false; break; }
+            if (op == OP_CG && argc >= 1) cg_ops.emplace_back(i, rd32(bytes.data() + pos));
+            pos += argc * 4u;
+        }
+        if (!ok || cg_ops.empty() || pos + 4u > bytes.size()) continue;
+        const std::uint32_t str_count = rd32(bytes.data() + pos);
+        pos += 4u;
+        std::vector<std::string> strs;
+        strs.reserve(str_count);
+        for (std::uint32_t i = 0; i < str_count; ++i) {
+            if (pos + 2u > bytes.size()) { ok = false; break; }
+            const std::uint16_t len = rd16(bytes.data() + pos);
+            pos += 2u;
+            if (pos + len > bytes.size()) { ok = false; break; }
+            strs.emplace_back(reinterpret_cast<const char *>(bytes.data() + pos), len);
+            pos += len;
+        }
+        if (!ok) continue;
+        for (const auto &entry : cg_ops) {
+            if (entry.second >= strs.size()) continue;
+            const std::string key = lower_str(strs[entry.second]);
+            if (key.empty() || key == "black" || key == "white") continue;
+            if (cg_index_.find(key) == cg_index_.end()) {
+                cg_index_.emplace(key, std::make_pair(sc, entry.first));
+            }
+        }
+    }
+}
+
+bool VnEngine::jump_to_cg(const std::string &cg_stem) {
+    ensure_cg_index();
+    const auto it = cg_index_.find(lower_str(cg_stem));
+    if (it == cg_index_.end()) return false;
+    stop_voice_prefetch();
+    stop_audio();
+    clear_prev_bg();
+    clear_char_textures();
+    if (!load_scenario(it->second.first, 0, false)) return false;
+    const std::size_t target_pc = it->second.second;
+    pc_ = 0;
+    while (pc_ <= target_pc && pc_ < ops_.size()) {
+        const Instruction &ins = ops_[pc_++];
+        if (ins.opcode == OP_CG && !ins.args.empty()) set_bg(str(ins.args[0]), false);
+        else if (ins.opcode == OP_CHAR && ins.args.size() >= 4)
+            set_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()), std::atoi(str(ins.args[2]).c_str()),
+                     std::atoi(str(ins.args[3]).c_str()), false);
+        else if (ins.opcode == OP_CLEAR_CHAR) clear_chars(ins.args.empty() ? "" : str(ins.args[0]));
+        else if (ins.opcode == OP_BGM && !ins.args.empty()) play_bgm(str(ins.args[0]), 0);
+        else if (ins.opcode == OP_STOP_BGM) stop_bgm(0);
+        else if (ins.opcode == OP_ENV_SE && !ins.args.empty()) play_env_se(str(ins.args[0]));
+        else if (ins.opcode == OP_STOP_ENV_SE) stop_env_se();
+        else if (ins.opcode == OP_TONE && !ins.args.empty()) set_tone(str(ins.args[0]));
+        else if (ins.opcode == OP_ON_FLAG && !ins.args.empty()) flags_.insert(std::atoi(str(ins.args[0]).c_str()));
+    }
+    waiting_ = false;
+    run_until_pause();
+    return true;
 }
 
 void VnEngine::render_choices(float elapsed) const {
@@ -1361,9 +1591,12 @@ void VnEngine::render(float elapsed) {
 
     if (ui_hidden_) return;
 
-    // Typewriter reveal & Auto Mode progression
+    // Typewriter reveal (optionally synced to live voice line duration) & Auto Mode progression
     std::size_t vis_chars = line_.size();
-    const float cps = text_speed_cps(textbox_prefs_.text_speed);
+    float cps = text_speed_cps(textbox_prefs_.text_speed);
+    if (textbox_prefs_.voice_sync && last_voice_dur_sec_ > 0.25f && !line_.empty() && cps > 0.f && !skip_mode_) {
+        cps = std::max(14.f, static_cast<float>(line_.size()) / (last_voice_dur_sec_ * 0.90f));
+    }
     if (waiting_ && !line_fully_shown_ && cps > 0.f) {
         if (line_start_elapsed_ < 0.f) line_start_elapsed_ = elapsed;
         const float dt = std::max(0.f, elapsed - line_start_elapsed_);

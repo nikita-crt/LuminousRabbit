@@ -105,33 +105,35 @@ jobs:
           path: dist_win
 
   linux-appimage:
-    name: Linux (AppImage)
+    name: Linux (Setup Installer AppImage)
     # Oldest supported runner so the AppImage works on glibc >= 2.35 distros.
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install SDL2 & AppImage build dependencies
+      - name: Install SDL2, Python/Tk & AppImage build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config curl file libglib2.0-0 \
+            build-essential pkg-config curl file libglib2.0-0 libpng-dev zlib1g-dev \
+            python3 python3-pip python3-tk \
             libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libsdl2-mixer-dev
+          python3 -m pip install --upgrade pip pillow pyinstaller
 
-      - name: Build LuminousRabbit-x86_64.AppImage
+      - name: Build LuminousRabbitSetup-x86_64.AppImage
         run: |
           chmod +x packaging/appimage/build.sh
           APPIMAGE_EXTRACT_AND_RUN=1 packaging/appimage/build.sh out/appimage
 
       - name: Smoke-test AppImage
         run: |
-          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousRabbit-x86_64.AppImage --version
-          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousRabbit-x86_64.AppImage --help
+          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousRabbitSetup-x86_64.AppImage --version
+          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousRabbitSetup-x86_64.AppImage --help
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux-appimage
-          path: out/appimage/LuminousRabbit-x86_64.AppImage
+          path: out/appimage/LuminousRabbitSetup-x86_64.AppImage
 
   release:
     name: Package & Release
@@ -174,4 +176,4 @@ jobs:
           files: |
             bundle/EBOOT.PBP
             LuminousRabbit-Windows-and-PSP.zip
-            appimage/LuminousRabbit-x86_64.AppImage
+            appimage/LuminousRabbitSetup-x86_64.AppImage
