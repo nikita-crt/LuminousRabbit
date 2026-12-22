@@ -15,10 +15,29 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Callable, Optional
+
+
+def resolve_ffmpeg(explicit: Optional[str] = None) -> str:
+    if explicit and Path(explicit).is_file():
+        return explicit
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+
+        exe = imageio_ffmpeg.get_ffmpeg_exe()
+        if exe and Path(exe).is_file():
+            return exe
+    except Exception:
+        pass
+    return "ffmpeg"
 
 
 def _hidden_subprocess_kwargs() -> dict:
@@ -35,35 +54,46 @@ import pack_movie
 import xp3_extract
 
 
-def convert_one(src_mpg: Path, dest_dir: Path, fps: int) -> None:
+def convert_one(
+    src_mpg: Path,
+    dest_dir: Path,
+    fps: int,
+    ffmpeg_exe: Optional[str] = None,
+    lrmv_only: bool = False,
+    progress: Optional[Callable[[float, str], None]] = None,
+) -> None:
+    ff = resolve_ffmpeg(ffmpeg_exe)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    frames_dir = dest_dir / "frames"
-    frames_dir.mkdir(parents=True, exist_ok=True)
     audio_ogg = dest_dir / "audio.ogg"
 
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-i", str(src_mpg),
-            "-vf", f"fps={fps},scale=480:272:force_original_aspect_ratio=decrease,pad=480:272:(ow-iw)/2:(oh-ih)/2",
-            "-q:v", "6",
-            str(frames_dir / "%05d.jpg"),
-        ],
-        check=True,
-        **_hidden_subprocess_kwargs(),
-    )
-    subprocess.run(
-        ["ffmpeg", "-y", "-i", str(src_mpg), "-vn", "-ar", "44100", "-ac", "2", "-c:a", "libvorbis", "-q:a", "4", str(audio_ogg)],
-        check=True,
-        **_hidden_subprocess_kwargs(),
-    )
-    frame_count = len(list(frames_dir.glob("*.jpg")))
-    (dest_dir / "meta.txt").write_text(f"fps={fps}\nframes={frame_count}\n", encoding="utf-8")
-    lrmv_path = dest_dir / "video.lrmv"
-    if frame_count > 0:
-        try:
-            pack_movie.pack_frames_to_lrmv(frames_dir, lrmv_path, fps=fps, width=320, height=180)
-        except Exception as exc:
-            print(f"Warning: LRMV pack skipped ({exc}); keeping JPEG frames.")
+    def _run_with_frames(frames_dir: Path) -> int:
+        frames_dir.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                ff, "-y", "-i", str(src_mpg),
+                "-vf", f"fps={fps},scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2",
+                "-q:v", "5",
+                str(frames_dir / "%05d.jpg"),
+            ],
+            check=True,
+            **_hidden_subprocess_kwargs(),
+        )
+        subprocess.run(
+            [ff, "-y", "-i", str(src_mpg), "-vn", "-ar", "44100", "-ac", "2", "-c:a", "libvorbis", "-q:a", "4", str(audio_ogg)],
+            check=True,
+            **_hidden_subprocess_kwargs(),
+        )
+        frame_count = len(list(frames_dir.glob("*.jpg")))
+        (dest_dir / "meta.txt").write_text(f"fps={fps}\nframes={frame_count}\n", encoding="utf-8")
+        if frame_count > 0:
+            pack_movie.pack_frames_to_lrmv(frames_dir, dest_dir / "video.lrmv", fps=fps, width=320, height=180, progress=progress)
+        return frame_count
+
+    if lrmv_only:
+        with tempfile.TemporaryDirectory(prefix="lr_frames_") as ftmp:
+            frame_count = _run_with_frames(Path(ftmp))
+    else:
+        frame_count = _run_with_frames(dest_dir / "frames")
     print(f"Converted {src_mpg.name} -> {dest_dir} ({frame_count} frames @ {fps} fps)")
 
 

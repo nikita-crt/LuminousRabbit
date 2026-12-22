@@ -1,5 +1,14 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.9
+
+### Added
+
+- **Bundled `ffmpeg` (zero manual installs!):** both `LuminousRabbitSetup.exe` (Windows) and `LuminousRabbitSetup-x86_64.AppImage` (Linux) now bundle `ffmpeg` via `imageio-ffmpeg`, so opening movie conversion works completely out of the box.
+- **1-click movie install inside `Check & Fix`:** when opening movies are missing and your PC game folder (`parts.xp3`) is selected, **Auto-Fix** now converts `sphere` and `yosuga` straight into fast single-file `video.lrmv` + `audio.ogg` + `meta.txt` (only 6 files copied to PSP USB instead of ~1,967 JPEGs!).
+
+---
+
 ## v1.9.8
 
 ### Fixed

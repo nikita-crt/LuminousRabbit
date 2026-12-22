@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.8"
+APP_VERSION = "1.9.9"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -291,7 +291,17 @@ def find_ffmpeg() -> Optional[Path]:
         if cand.is_file():
             return cand
     found = shutil.which("ffmpeg")
-    return Path(found) if found else None
+    if found:
+        return Path(found)
+    try:
+        import imageio_ffmpeg
+
+        bundled = imageio_ffmpeg.get_ffmpeg_exe()
+        if bundled and Path(bundled).is_file():
+            return Path(bundled)
+    except Exception:
+        pass
+    return None
 
 
 def ensure_tools_on_path() -> None:
@@ -658,10 +668,14 @@ def diagnose_install(raw_out_dir: Path, pc_game_dir: Optional[Path] = None) -> d
             mov_n = _count_files(yosuga_dir / "frames", (".jpg",))
             if mov_n > 0:
                 add("fixable", "Legacy JPEG movie", f"{mov_n:,} slow JPEGs — upgrade to fast 1-file video.lrmv!", fix="pack_movies", src=inspect_data / "movies")
+            elif pc_game_dir is not None and (pc_game_dir / "parts.xp3").is_file() and find_ffmpeg() is not None:
+                add("fixable", "Opening movies missing", "Convert sphere + yosuga to fast LRMV (bundled ffmpeg ready!)", fix="convert_movies_xp3", src=pc_game_dir)
             else:
                 add("warn", "Opening movie (optional)", "Incomplete — re-run 'Convert & Prepare'")
+        elif pc_game_dir is not None and (pc_game_dir / "parts.xp3").is_file() and find_ffmpeg() is not None:
+            add("fixable", "Opening movies missing", "Convert sphere + yosuga to fast LRMV (bundled ffmpeg ready!)", fix="convert_movies_xp3", src=pc_game_dir)
         else:
-            add("warn", "Opening movie (optional)", "Not converted (optional — requires ffmpeg)")
+            add("warn", "Opening movie (optional)", "Select your PC game folder in field 1 and click Re-Scan to install fast LRMV movies!")
 
         comp_marker = inspect_data / ".sprites_composited_v1"
         if (inspect_data / "char").is_dir():
@@ -865,6 +879,57 @@ def repair_install(
                     copied_mv.append(f"{name}/video.lrmv")
             actions.append(f"Copied fast PSP movies: {', '.join(copied_mv)}")
             log(f"Copied fast LRMV movies -> {dst_movies}")
+        elif fix == "convert_movies_xp3" and src is not None and src.is_dir():
+            ensure_tools_on_path()
+            import convert_movies
+            import tempfile
+            import xp3_extract
+
+            ff = find_ffmpeg()
+            if ff is None:
+                raise RuntimeError("Bundled ffmpeg was not found.")
+            parts_p = src / "parts.xp3"
+            if not parts_p.is_file():
+                raise RuntimeError(f"Missing {parts_p}")
+            dst_movies = target / "data" / "movies"
+            dst_movies.mkdir(parents=True, exist_ok=True)
+            converted = []
+            with tempfile.TemporaryDirectory(prefix="lr_mov_fix_") as td:
+                td_p = Path(td)
+                with parts_p.open("rb", buffering=1024 * 1024) as fp:
+                    entries = [
+                        e for e in xp3_extract.open_xp3(parts_p)
+                        if Path(e.name).suffix.lower() in (".mpg", ".mpeg")
+                        and Path(e.name).stem.lower() in ("sphere", "yosuga")
+                    ]
+                    for idx, entry in enumerate(entries):
+                        ep = Path(entry.name)
+                        stem = ep.stem.lower()
+                        tmp_mpg = td_p / ep.name
+                        tmp_mpg.write_bytes(xp3_extract.read_entry(fp, entry))
+                        base_p = 0.05 + 0.85 * (idx / max(1, len(entries)))
+                        span_p = 0.85 / max(1, len(entries))
+                        log(f"Converting {ep.name} -> fast video.lrmv...")
+                        if progress:
+                            progress(base_p, f"Decoding {ep.name} (bundled ffmpeg)...")
+                        stage_mv = td_p / "out" / stem
+                        convert_movies.convert_one(
+                            tmp_mpg,
+                            stage_mv,
+                            15,
+                            ffmpeg_exe=str(ff),
+                            lrmv_only=True,
+                            progress=lambda f, msg, bp=base_p, sp=span_p: progress(bp + sp * f, msg) if progress else None,
+                        )
+                        mdst = dst_movies / stem
+                        mdst.mkdir(parents=True, exist_ok=True)
+                        for fname in ("video.lrmv", "audio.ogg", "meta.txt"):
+                            fsrc = stage_mv / fname
+                            if fsrc.is_file():
+                                shutil.copy2(fsrc, mdst / fname)
+                        converted.append(f"{stem}/video.lrmv")
+            actions.append(f"Converted & installed fast movies: {', '.join(converted)}")
+            log(f"Installed fast LRMV movies -> {dst_movies}")
 
     if progress:
         progress(1.0, "Repair complete!")
@@ -1076,7 +1141,7 @@ def run_conversion(
                                     tmp_mpg = Path(mtmp) / ep.name
                                     tmp_mpg.write_bytes(xp3_extract.read_entry(fp, entry))
                                     log(f"Converting movie {ep.name}...")
-                                    convert_movies.convert_one(tmp_mpg, movies_out / ep.stem.lower(), 15)
+                                    convert_movies.convert_one(tmp_mpg, movies_out / ep.stem.lower(), 15, ffmpeg_exe=str(ffmpeg), lrmv_only=True)
                 except Exception as exc:
                     log(f"Movie conversion skipped: {exc}")
             else:

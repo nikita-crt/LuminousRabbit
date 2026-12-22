@@ -95,6 +95,8 @@ PY="${PYTHON:-python3}"
   --workpath "$SETUP_STAGE/build" \
   --specpath "$SETUP_STAGE" \
   --collect-data certifi \
+  --collect-binaries imageio_ffmpeg \
+  --hidden-import imageio_ffmpeg \
   --add-data "$ROOT/tools/xp3_extract.py:." \
   --add-data "$ROOT/tools/kag_compile.py:." \
   --add-data "$ROOT/tools/build_psp_data.py:." \
