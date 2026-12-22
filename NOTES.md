@@ -17,4 +17,11 @@
   - `voice.xp3`: 17,555 `.ogg`
   - `win11fix_yns.xp3`: 2 `.avi`
 - Logo provisional generado (el usuario pasará su dibujo a mano después).
-- Siguiente paso: `EBOOT.PBP` inicial con launcher + menú del Museo Digital en `480×272` y extractor/conversor `tools/xp3_extract.py`.
+- **Extractor + herramientas verificadas (2026-12-21)**:
+  - `data.xp3` (`5.6 MB`, 354 archivos) y `patch.xp3` (`73 MB`, 748 archivos) extraídos a `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/`.
+  - `patch/*.ks` está en **UTF-16LE con BOM** y contiene la **traducción al inglés** (sobrescribe `data/scenario/*.ks`, que está en Shift-JIS).
+  - Todos los `.tlg` revisados en `patch/`, `char/`, `event/` y `parts/` son **`TLG6.0\x00raw\x1a`** (en `char`/`event`/`parts` envueltos en `TLG0.0\x00sds\x1a` de 15 bytes).
+  - `tools/tlg2png.c`: decodificador TLG6.0 (+ SDS) en C puro (`-Wall -Wextra`, 0 warnings). Incluye tabla `TVPTLG6GolombCompressed` exacta, redondeo `avg2`, orden de canales `(R, G, B)` correcto y diccionario LZSS inicializado de TLG5/6. Verificado pixel-perfect en `bg/B01a.tlg` (`800×600`, `alpha=255.0`) y `patch/B07a.tlg` (`800×600`, `alpha=255.0`).
+  - `tools/kag_compile.py`: compila los **306 escenarios** completos (mezclando `patch/` sobre `data/scenario/`) a bytecode binario **`LRVN` v1**: `96,056` instrucciones, `39,292` líneas de diálogo en solo **`3.82 MB`**.
+- **Primer `EBOOT.PBP`** (`1.6 MB`): compila con `pspdev v20261203` y arranca limpio en `PPSSPPHeadless` (`480×272`, doble buffer `04000000` / `04044000`).
+- Siguiente paso: leer los `.lrvn` dentro del `EBOOT.PBP` para renderizar la **primera escena real** (fondo `B01a` redimensionado a `480×272` + caja de texto + avance con `X` + música `.ogg`).
