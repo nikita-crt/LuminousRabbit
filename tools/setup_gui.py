@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.6.1"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -57,6 +57,7 @@ def check_latest_release(timeout: float = 8.0) -> Optional[dict]:
         return None
     zip_url = None
     eboot_url = None
+    appimage_url = None
     for asset in data.get("assets", []):
         name = str(asset.get("name", ""))
         url = asset.get("browser_download_url")
@@ -64,10 +65,13 @@ def check_latest_release(timeout: float = 8.0) -> Optional[dict]:
             zip_url = url
         elif name == "EBOOT.PBP":
             eboot_url = url
+        elif name.endswith(".AppImage"):
+            appimage_url = url
     return {
         "tag": tag,
         "zip_url": zip_url,
         "eboot_url": eboot_url,
+        "appimage_url": appimage_url,
         "html_url": data.get("html_url") or RELEASES_PAGE_URL,
         "is_newer": _parse_version(tag) > _parse_version(APP_VERSION),
     }
@@ -154,6 +158,36 @@ def apply_windows_update(
 
     progress(1.0, f"Updated files to {info['tag']}!")
     return False
+
+
+def apply_linux_appimage_update(
+    info: dict,
+    progress: Callable[[float, str], None],
+    log: Callable[[str], None],
+) -> bool:
+    """Downloads the latest AppImage, atomically replaces the running file, and relaunches it."""
+    url = info.get("appimage_url")
+    cur_raw = os.environ.get("APPIMAGE", "")
+    if not url or not cur_raw:
+        webbrowser.open(info.get("html_url") or RELEASES_PAGE_URL)
+        return False
+
+    cur = Path(cur_raw).resolve()
+    tmp = cur.with_name(f".{cur.name}.upd")
+    log(f"Downloading {info['tag']} AppImage...")
+    download_file(url, tmp, progress, f"Downloading {info['tag']}")
+    size = tmp.stat().st_size if tmp.is_file() else 0
+    if size < 1_000_000:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"Downloaded AppImage looks too small ({size} bytes).")
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, cur)
+    log(f"Replaced {cur} -> {info['tag']} ({size / (1024 * 1024):.1f} MB). Relaunching...")
+    subprocess.Popen(
+        ["/bin/sh", "-c", 'sleep 1; exec "$1"', "_", str(cur)],
+        start_new_session=True,
+    )
+    return True
 
 
 def update_psp_eboot(
@@ -1003,7 +1037,9 @@ def launch_gui() -> int:
             "Updates EBOOT.PBP, LuminousRabbit.exe, and this Setup app automatically.",
         ):
             return
-        if os.name != "nt" or not getattr(sys, "frozen", False):
+        is_win_frozen = (os.name == "nt" and getattr(sys, "frozen", False))
+        is_appimage = (os.name != "nt" and bool(os.environ.get("APPIMAGE")) and bool(info.get("appimage_url")))
+        if not is_win_frozen and not is_appimage:
             webbrowser.open(info.get("html_url") or RELEASES_PAGE_URL)
             return
         busy["running"] = True
@@ -1012,7 +1048,10 @@ def launch_gui() -> int:
 
         def worker() -> None:
             try:
-                should_exit = apply_windows_update(info, set_progress, append_log)
+                if is_appimage:
+                    should_exit = apply_linux_appimage_update(info, set_progress, append_log)
+                else:
+                    should_exit = apply_windows_update(info, set_progress, append_log)
                 if should_exit:
                     root.after(0, root.destroy)
                 else:
