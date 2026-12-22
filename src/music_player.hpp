@@ -30,6 +30,6 @@ struct MusicPlayerState {
 };
 
 void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEngine &vn, MusicPlayerState &state,
-                               float elapsed);
+                               float elapsed, bool sora_sky = false);
 
 }  // namespace lr

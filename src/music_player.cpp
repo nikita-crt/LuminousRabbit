@@ -90,13 +90,37 @@ void draw_cloud(SDL_Renderer *r, int cx, int cy, int w, float alpha_mul) {
     fill(r, cx - w / 2 + 4, cy + 7, w - 8, 5, {194, 224, 245, a_shd});
 }
 
-void draw_landscape(SDL_Renderer *r, float elapsed, bool is_playing) {
-    // Serene Japanese summer sky gradient: azure -> pale sunlit horizon
-    for (int y = 0; y < 178; y += 2) {
-        const float t = static_cast<float>(y) / 178.f;
-        const Col sky = (t < 0.65f) ? lerp_col({72, 152, 224, 255}, {148, 206, 245, 255}, t / 0.65f)
-                                    : lerp_col({148, 206, 245, 255}, {232, 247, 246, 255}, (t - 0.65f) / 0.35f);
-        fill(r, 0, y, kScreenW, 2, sky);
+void draw_landscape(SDL_Renderer *r, float elapsed, bool is_playing, bool sora_sky) {
+    if (sora_sky) {
+        // Vibrant 8-bit cobalt/cerulean/periwinkle-dithered sky for Sora Sky theme
+        static const Col kSkyBands[] = {
+            {34, 72, 174, 255},
+            {48, 98, 204, 255},
+            {72, 130, 228, 255},
+            {112, 166, 244, 255},
+            {170, 204, 252, 255},
+            {226, 238, 255, 255},
+        };
+        constexpr int kPix = 4;
+        for (int y = 0; y < 178; y += kPix) {
+            const int band = std::min(5, y / 30);
+            const int in_band = y % 30;
+            fill(r, 0, y, kScreenW, kPix, kSkyBands[band]);
+            if (in_band >= 22 && band < 5) {
+                const int ri = y / kPix;
+                for (int x = 0; x < kScreenW; x += kPix) {
+                    if ((ri + x / kPix) % 2 == 0) fill(r, x, y, kPix, kPix, kSkyBands[band + 1]);
+                }
+            }
+        }
+    } else {
+        // Serene Japanese summer sky gradient: azure -> pale sunlit horizon
+        for (int y = 0; y < 178; y += 2) {
+            const float t = static_cast<float>(y) / 178.f;
+            const Col sky = (t < 0.65f) ? lerp_col({72, 152, 224, 255}, {148, 206, 245, 255}, t / 0.65f)
+                                        : lerp_col({148, 206, 245, 255}, {232, 247, 246, 255}, (t - 0.65f) / 0.35f);
+            fill(r, 0, y, kScreenW, 2, sky);
+        }
     }
 
     // Soft round sunlit glow tucked cleanly above the right hills
@@ -432,7 +456,7 @@ std::vector<const MuseumEntry *> MusicPlayerState::filtered_items(const Museum &
 }
 
 void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEngine &vn, MusicPlayerState &state,
-                               float elapsed) {
+                               float elapsed, bool sora_sky) {
     const bool is_playing = vn.is_audio_playing();
     const std::string playing_name = is_playing ? vn.playing_label() : std::string();
     std::uint32_t elapsed_sec = 0;
@@ -440,7 +464,7 @@ void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEn
         elapsed_sec = (SDL_GetTicks() - state.play_start_ms) / 1000u;
     }
 
-    draw_landscape(r, elapsed, is_playing);
+    draw_landscape(r, elapsed, is_playing, sora_sky);
 
     // Header band blending with bright summer sky
     draw_text_shadow(r, 18, 12, "Music & SFX", {255, 255, 255, 255}, {32, 82, 126, 175}, 2);

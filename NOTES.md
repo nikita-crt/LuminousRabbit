@@ -48,4 +48,10 @@
   - `src/music_player.hpp` / `src/music_player.cpp`: interfaz procedural 100% SDL2 inspirada en reproductores portátiles de los 2000 y los paisajes verdes/pianos de *Yosuga no Sora* (cielo azul, nubes en movimiento, sol suave, colinas verdes japonesas, hierba animada y polen/destellos).
   - Deck metálico con LCD retroiluminado (escaneos, estado `PLAY`/`STOP`, cronómetro `MM:SS`, ecualizador de 16 bandas), teclado de piano con teclas iluminadas, barra de progreso y playlist translúcida con filtro **`Triángulo` (`H`)**: `ALL` / `BGM` / `SE`.
   - Verificado: `build/EBOOT.PBP` (0 warnings en PSP GCC) y host Linux (0 warnings, capturas `lr_v2_music_stopped.png` y `lr_v2_music_playing.png`).
+- **Selector de apariencia + tema `Sora Sky 8-Bit` (2026-12-21)**:
+  - `src/theme.hpp` / `src/theme.cpp`: sistema de temas con dos apariencias (`Night Rabbit` y `Sora Sky 8-Bit`).
+  - `Sora Sky 8-Bit` es arte procedural 100% original inspirado en cielos de verano azules: degradado de 7 bandas con tramado pixelado 8-bit (`4×4`), nubes blancas con sombra lavanda, estelas diagonales y destellos 8-bit; tarjetas blanco hielo con borde azul cobalto y acentos carbón.
+  - Añadido selector `Appearance: < ... >` en `Settings` con tarjeta de vista previa (`NIGHT` / `8-BIT`) y guardado automático en `data/ui.cfg` (también recuerda reloj `333/222 MHz` y animación de fondo).
+  - El reproductor **Summer Piano Player** adapta su cielo a las bandas 8-bit cuando `Sora Sky 8-Bit` está activo.
+  - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (0 warnings) y capturas de las 5 pantallas (`Settings`, `Home`, `Museum`, `Music & SFX`, `Stats`).
 - Siguiente paso: transiciones suaves, menú de elecciones (`@if`), historial/backlog de diálogo y reemplazar el logo provisional cuando llegue el dibujo a mano.
