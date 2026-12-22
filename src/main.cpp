@@ -4,6 +4,7 @@
 #include "font8x8.h"
 #include "logo_data.h"
 #include "museum.hpp"
+#include "music_player.hpp"
 #include "vn_engine.hpp"
 
 #include <SDL2/SDL.h>
@@ -77,7 +78,7 @@ static const RoomInfo kRooms[] = {
     },
     {
         "Music & SFX",
-        "Live Ogg Vorbis player",
+        "2000s piano player",
         {196, 152, 255, 255},
         {},
         0,
@@ -286,51 +287,6 @@ void draw_scrollbar(SDL_Renderer *r, int x, int y, int h, int count, int scroll,
     fill_rect(r, x, thumb_y, 3, thumb_h, kAccent);
 }
 
-void render_music_room(SDL_Renderer *r, lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
-    const auto &items = museum.audio();
-    fill_rect(r, 22, 56, 436, 182, {16, 22, 46, 232});
-    stroke_rect(r, 22, 56, 436, 182, accent);
-
-    if (items.empty()) {
-        draw_text(r, 36, 92, "No local .ogg audio found in:", kMuted, 1);
-        draw_text(r, 36, 112, "  data/bgm/  or  data/se/", kGold, 1);
-        draw_text(r, 36, 140, "Run tools/build_psp_data.py to convert", kText, 1);
-        draw_text(r, 36, 158, "BGM and SFX from your own PC copy.", kText, 1);
-        return;
-    }
-
-    constexpr int kRows = 7;
-    lr::clamp_scroll(museum.audio_sel, museum.audio_scroll, static_cast<int>(items.size()), kRows);
-
-    // Top status bar inside panel
-    char hdr[64];
-    std::snprintf(hdr, sizeof hdr, "BGM: %zu   SE: %zu   (%d/%zu)", museum.bgm_count(), museum.se_count(),
-                  museum.audio_sel + 1, items.size());
-    draw_text(r, 34, 66, hdr, kMuted, 1);
-
-    const std::string playing = vn.is_audio_playing() ? vn.playing_label() : std::string();
-    const char *now_ptr = playing.empty() ? "stopped" : playing.c_str();
-    char now_buf[64];
-    std::snprintf(now_buf, sizeof now_buf, "Now: %s", truncate_str(now_ptr, 18).c_str());
-    draw_text(r, 272, 66, now_buf, playing.empty() ? kMuted : kMint, 1);
-    fill_rect(r, 30, 80, 420, 1, {62, 78, 126, 160});
-
-    for (int row = 0; row < kRows; ++row) {
-        const int idx = museum.audio_scroll + row;
-        if (idx >= static_cast<int>(items.size())) break;
-        const auto &item = items[static_cast<std::size_t>(idx)];
-        const bool sel = (idx == museum.audio_sel);
-        const bool active = (!playing.empty() && playing == item.name);
-        const int ry = 88 + row * 20;
-        if (sel) fill_rect(r, 30, ry - 2, 412, 16, {44, 56, 102, 235});
-        const char *tag = item.is_se ? "[SE ]" : "[BGM]";
-        draw_text(r, 36, ry + 2, tag, item.is_se ? kGold : kLavender, 1);
-        draw_text(r, 84, ry + 2, truncate_str(item.name, 34).c_str(), sel ? kText : kMuted, 1);
-        if (active) draw_text(r, 384, ry + 2, "PLAYING", kMint, 1);
-    }
-    draw_scrollbar(r, 448, 88, kRows * 20 - 4, static_cast<int>(items.size()), museum.audio_scroll, kRows);
-}
-
 void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items,
                        int &sel, int &scroll, const char *mode_label, const char *empty_line1,
                        const char *empty_line2, Color accent) {
@@ -464,6 +420,7 @@ int main(int, char **) {
     const std::string collection_dir = find_collection_dir(data_dir);
     lr::VnEngine vn(renderer, data_dir);
     lr::Museum museum(renderer, data_dir, collection_dir);
+    lr::MusicPlayerState music_state;
 
     SDL_Texture *logo = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, kLogoW, kLogoH);
     if (logo != nullptr) {
@@ -585,25 +542,34 @@ int main(int, char **) {
                 } else if (pressed & kBtnR) {
                     switch_room(1);
                 } else if (museum_sel == kRoomMusic) {
-                    const auto &items = museum.audio();
+                    if (pressed & kBtnTriangle) music_state.cycle_filter();
+                    const auto items = music_state.filtered_items(museum);
                     const int n = static_cast<int>(items.size());
                     if (n > 0) {
-                        if (pressed & kBtnUp) museum.audio_sel = (museum.audio_sel + n - 1) % n;
-                        if (pressed & kBtnDown) museum.audio_sel = (museum.audio_sel + 1) % n;
-                        if (pressed & kBtnLeft) museum.audio_sel = std::max(0, museum.audio_sel - 7);
-                        if (pressed & kBtnRight) museum.audio_sel = std::min(n - 1, museum.audio_sel + 7);
+                        if (pressed & kBtnUp) music_state.sel = (music_state.sel + n - 1) % n;
+                        if (pressed & kBtnDown) music_state.sel = (music_state.sel + 1) % n;
+                        if (pressed & kBtnLeft) music_state.sel = std::max(0, music_state.sel - 7);
+                        if (pressed & kBtnRight) music_state.sel = std::min(n - 1, music_state.sel + 7);
                         if (pressed & kBtnAccept) {
-                            const auto &entry = items[static_cast<std::size_t>(museum.audio_sel)];
+                            const lr::MuseumEntry &entry = *items[static_cast<std::size_t>(music_state.sel)];
                             if (vn.is_audio_playing() && vn.playing_label() == entry.name) {
                                 vn.stop_audio();
-                            } else if (entry.is_se) {
-                                vn.play_file_se(entry.path, entry.name);
+                                music_state.play_start_ms = 0;
                             } else {
-                                vn.play_file_bgm(entry.path, entry.name);
+                                const bool ok = entry.is_se ? vn.play_file_se(entry.path, entry.name)
+                                                            : vn.play_file_bgm(entry.path, entry.name);
+                                if (ok) {
+                                    music_state.play_start_ms = SDL_GetTicks();
+                                    music_state.active_name = entry.name;
+                                    music_state.active_is_se = entry.is_se;
+                                }
                             }
                         }
                     }
-                    if (pressed & kBtnSquare) vn.stop_audio();
+                    if (pressed & kBtnSquare) {
+                        vn.stop_audio();
+                        music_state.play_start_ms = 0;
+                    }
                 } else if (museum_sel == kRoomGallery || museum_sel == kRoomCollection) {
                     if (museum_sel == kRoomGallery && (pressed & kBtnSquare)) {
                         museum.gallery_chars_ = !museum.gallery_chars_;
@@ -655,6 +621,13 @@ int main(int, char **) {
             const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
             const int sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
             render_fullscreen_preview(renderer, museum, items, sel);
+            SDL_RenderPresent(renderer);
+            SDL_Delay(16);
+            continue;
+        }
+
+        if (screen == Screen::Room && museum_sel == kRoomMusic) {
+            lr::render_music_player_2000s(renderer, museum, vn, music_state, elapsed);
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
@@ -717,9 +690,6 @@ int main(int, char **) {
                 for (int i = 0; i < room.line_count; ++i) {
                     draw_text(renderer, 36, 72 + i * 19, room.body[i], kText, 1);
                 }
-            } else if (museum_sel == kRoomMusic) {
-                render_music_room(renderer, museum, vn, room.accent);
-                footer = "Up/Dn: Track  X: Play  []: Stop  L/R: Room  O: Back";
             } else if (museum_sel == kRoomGallery) {
                 render_image_room(renderer, museum, museum.active_gallery(), museum.gallery_sel, museum.gallery_scroll,
                                   museum.gallery_chars_ ? "Sprites" : "BG / CG",

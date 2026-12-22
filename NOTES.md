@@ -44,4 +44,8 @@
     - **Scripts** y **Stats**: conteos reales de la Memory Stick y estado de `save.dat`.
     - **Collection**: visor de escaneos propios en `collection/` (estado vacío si aún no hay archivos).
   - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (`-Wall -Wextra`, 0 warnings, `offscreen`/`dummy` sin errores), y `PPSSPPHeadless` (`sceIoDopen` OK en `data/bgm`, `data/se`, `data/bg`, `data/char`; `order.txt` OK; audio PSP OK).
+- **Reproductor 2000s "Summer Piano Player" (2026-12-21)**:
+  - `src/music_player.hpp` / `src/music_player.cpp`: interfaz procedural 100% SDL2 inspirada en reproductores portátiles de los 2000 y los paisajes verdes/pianos de *Yosuga no Sora* (cielo azul, nubes en movimiento, sol suave, colinas verdes japonesas, hierba animada y polen/destellos).
+  - Deck metálico con LCD retroiluminado (escaneos, estado `PLAY`/`STOP`, cronómetro `MM:SS`, ecualizador de 16 bandas), teclado de piano con teclas iluminadas, barra de progreso y playlist translúcida con filtro **`Triángulo` (`H`)**: `ALL` / `BGM` / `SE`.
+  - Verificado: `build/EBOOT.PBP` (0 warnings en PSP GCC) y host Linux (0 warnings, capturas `lr_v2_music_stopped.png` y `lr_v2_music_playing.png`).
 - Siguiente paso: transiciones suaves, menú de elecciones (`@if`), historial/backlog de diálogo y reemplazar el logo provisional cuando llegue el dibujo a mano.

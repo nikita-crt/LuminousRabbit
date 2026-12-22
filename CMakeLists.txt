@@ -9,6 +9,7 @@ find_package(SDL2 REQUIRED)
 add_executable(${PROJECT_NAME}
     src/main.cpp
     src/museum.cpp
+    src/music_player.cpp
     src/vn_engine.cpp
 )
 
