@@ -94,4 +94,11 @@
     - **`Box Color`** (7 paletas) y **`Box Size`** (`Compact`, `Normal`, `Large`) + **`Text Sample`** en vivo.
     - Todo se guarda automáticamente en `data/ui.cfg`.
   - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), host Linux (0 warnings), `PPSSPPHeadless` limpio y 3 capturas (`v6_01`, `v6_02`, `v6_03`).
+- **Menú de Controles remapeables (`v0.7.0`, 2026-12-21)**:
+  - `src/theme.hpp` / `src/theme.cpp` + `src/main.cpp`: añadido `ControlsPrefs` (guardado en `data/ui.cfg`) y submenú **`Settings → Controls`**:
+    - Remapeo por acción (`Confirm / Advance`, `Cancel / Back`, `Hide Text Box`, `Backlog (Log)`, `Auto Mode`) entre `Cross (X)`, `Circle (O)`, `Triangle`, `Square`, `L Trigger`, `R Trigger`, `Start` y `Select`.
+    - Intercambio automático de seguridad para que `Confirm` y `Cancel` nunca queden en el mismo botón.
+    - Opción `Swap L / R Scene Skip`, preset rápido **`Western (X / O)` ↔ `Japan (O / X)`** y botón **`Reset Defaults`**.
+    - Los controles elegidos funcionan dinámicamente en **todo** el launcher y gameplay.
+  - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), host Linux (0 warnings) y capturas `v7_01_settings.png` y `v7_02_controls.png`.
 - Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y probar en PSP real / preparar release.

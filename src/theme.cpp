@@ -252,6 +252,53 @@ DisplayFontId step_display_font(DisplayFontId current, int delta) {
     return static_cast<DisplayFontId>((static_cast<int>(current) + delta + n) % n);
 }
 
+const char *psp_bind_name(PspBindId id) {
+    switch (id) {
+    case PspBindId::Cross: return "Cross (X)";
+    case PspBindId::Circle: return "Circle (O)";
+    case PspBindId::Triangle: return "Triangle";
+    case PspBindId::Square: return "Square";
+    case PspBindId::LTrigger: return "L Trigger";
+    case PspBindId::RTrigger: return "R Trigger";
+    case PspBindId::Start: return "Start";
+    case PspBindId::Select: return "Select";
+    default: return "Cross (X)";
+    }
+}
+
+const char *psp_bind_short(PspBindId id) {
+    switch (id) {
+    case PspBindId::Cross: return "X";
+    case PspBindId::Circle: return "O";
+    case PspBindId::Triangle: return "Tri";
+    case PspBindId::Square: return "Sq";
+    case PspBindId::LTrigger: return "L";
+    case PspBindId::RTrigger: return "R";
+    case PspBindId::Start: return "START";
+    case PspBindId::Select: return "SEL";
+    default: return "X";
+    }
+}
+
+PspBindId step_psp_bind(PspBindId current, int delta) {
+    const int n = static_cast<int>(PspBindId::Count);
+    return static_cast<PspBindId>((static_cast<int>(current) + delta + n) % n);
+}
+
+void apply_controls_preset_jp(ControlsPrefs &ctrl, bool jp_style) {
+    if (jp_style) {
+        ctrl.confirm = PspBindId::Circle;
+        ctrl.cancel = PspBindId::Cross;
+    } else {
+        ctrl.confirm = PspBindId::Cross;
+        ctrl.cancel = PspBindId::Circle;
+    }
+}
+
+void reset_controls_defaults(ControlsPrefs &ctrl) {
+    ctrl = ControlsPrefs{};
+}
+
 int step_box_opacity(int current, int delta) {
     static const int kSteps[] = {25, 45, 65, 85, 100};
     constexpr int kCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));
@@ -331,7 +378,7 @@ void draw_theme_background(SDL_Renderer *r, const UiTheme &theme, const std::vec
 }
 
 void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, bool clock_333,
-                   const TextBoxPrefs &box) {
+                   const TextBoxPrefs &box, const ControlsPrefs &ctrl) {
     std::ofstream out(data_dir + "/ui.cfg", std::ios::trunc);
     if (!out) return;
     out << "theme=" << static_cast<int>(theme) << '\n';
@@ -346,10 +393,21 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "auto_speed=" << box.auto_speed << '\n';
     out << "display_font=" << static_cast<int>(box.display_font) << '\n';
     out << "color_text=" << (box.color_text ? 1 : 0) << '\n';
+    out << "ctrl_confirm=" << static_cast<int>(ctrl.confirm) << '\n';
+    out << "ctrl_cancel=" << static_cast<int>(ctrl.cancel) << '\n';
+    out << "ctrl_hide_ui=" << static_cast<int>(ctrl.hide_ui) << '\n';
+    out << "ctrl_backlog=" << static_cast<int>(ctrl.backlog) << '\n';
+    out << "ctrl_auto=" << static_cast<int>(ctrl.auto_mode) << '\n';
+    out << "ctrl_swap_lr=" << (ctrl.swap_lr ? 1 : 0) << '\n';
 }
 
 void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333,
-                   TextBoxPrefs &box) {
+                   TextBoxPrefs &box, ControlsPrefs &ctrl) {
+    auto parse_bind = [](const char *s, PspBindId fallback) -> PspBindId {
+        const int v = std::atoi(s);
+        if (v >= 0 && v < static_cast<int>(PspBindId::Count)) return static_cast<PspBindId>(v);
+        return fallback;
+    };
     std::ifstream in(data_dir + "/ui.cfg");
     if (!in) return;
     for (std::string line; std::getline(in, line);) {
@@ -383,8 +441,21 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
             if (v >= 0 && v < static_cast<int>(DisplayFontId::Count)) box.display_font = static_cast<DisplayFontId>(v);
         } else if (line.rfind("color_text=", 0) == 0) {
             box.color_text = (std::atoi(line.c_str() + 11) != 0);
+        } else if (line.rfind("ctrl_confirm=", 0) == 0) {
+            ctrl.confirm = parse_bind(line.c_str() + 13, PspBindId::Cross);
+        } else if (line.rfind("ctrl_cancel=", 0) == 0) {
+            ctrl.cancel = parse_bind(line.c_str() + 12, PspBindId::Circle);
+        } else if (line.rfind("ctrl_hide_ui=", 0) == 0) {
+            ctrl.hide_ui = parse_bind(line.c_str() + 13, PspBindId::Triangle);
+        } else if (line.rfind("ctrl_backlog=", 0) == 0) {
+            ctrl.backlog = parse_bind(line.c_str() + 13, PspBindId::Square);
+        } else if (line.rfind("ctrl_auto=", 0) == 0) {
+            ctrl.auto_mode = parse_bind(line.c_str() + 10, PspBindId::Start);
+        } else if (line.rfind("ctrl_swap_lr=", 0) == 0) {
+            ctrl.swap_lr = (std::atoi(line.c_str() + 13) != 0);
         }
     }
+    if (ctrl.confirm == ctrl.cancel) reset_controls_defaults(ctrl);
 }
 
 }  // namespace lr

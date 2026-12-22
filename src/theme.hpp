@@ -115,6 +115,27 @@ struct TextBoxPalette {
     bool dark_bg;
 };
 
+enum class PspBindId {
+    Cross = 0,
+    Circle = 1,
+    Triangle = 2,
+    Square = 3,
+    LTrigger = 4,
+    RTrigger = 5,
+    Start = 6,
+    Select = 7,
+    Count = 8,
+};
+
+struct ControlsPrefs {
+    PspBindId confirm{PspBindId::Cross};     // Advance / OK
+    PspBindId cancel{PspBindId::Circle};     // Back / Menu
+    PspBindId hide_ui{PspBindId::Triangle};  // Toggle dialogue box
+    PspBindId backlog{PspBindId::Square};    // Open dialogue log
+    PspBindId auto_mode{PspBindId::Start};   // Toggle Auto Mode in-game
+    bool swap_lr{false};                     // Swap Prev/Next scene shoulders
+};
+
 const UiTheme &get_theme(ThemeId id);
 ThemeId next_theme(ThemeId id);
 
@@ -122,6 +143,11 @@ const char *box_color_name(BoxColorId id);
 const char *box_size_name(BoxSizeId id);
 const char *display_font_name(DisplayFontId id);
 FontKind display_font_kind(DisplayFontId id);
+const char *psp_bind_name(PspBindId id);
+const char *psp_bind_short(PspBindId id);
+PspBindId step_psp_bind(PspBindId current, int delta);
+void apply_controls_preset_jp(ControlsPrefs &ctrl, bool jp_style);
+void reset_controls_defaults(ControlsPrefs &ctrl);
 float effects_speed_mul(int level);
 float text_speed_cps(int level);      // 0 = instant
 float auto_mode_delay_sec(int level); // 0 = off
@@ -135,8 +161,8 @@ void draw_theme_background(SDL_Renderer *r, const UiTheme &theme, const std::vec
                            bool animate);
 
 void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, bool clock_333,
-                   const TextBoxPrefs &box);
+                   const TextBoxPrefs &box, const ControlsPrefs &ctrl);
 void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333,
-                   TextBoxPrefs &box);
+                   TextBoxPrefs &box, ControlsPrefs &ctrl);
 
 }  // namespace lr

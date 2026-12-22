@@ -29,12 +29,12 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.6.0";
+constexpr const char *kVersion = "0.7.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
 
-enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings, TextBoxSettings };
+enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings, TextBoxSettings, ControlsSettings };
 
 struct RoomInfo {
     const char *title;
@@ -140,7 +140,22 @@ enum PspButton {
     kBtnL = 1u << 8,
     kBtnR = 1u << 9,
     kBtnSquare = 1u << 10,
+    kBtnSelect = 1u << 11,
 };
+
+std::uint32_t bind_to_mask(lr::PspBindId id) {
+    switch (id) {
+    case lr::PspBindId::Cross: return kBtnAccept;
+    case lr::PspBindId::Circle: return kBtnBack;
+    case lr::PspBindId::Triangle: return kBtnTriangle;
+    case lr::PspBindId::Square: return kBtnSquare;
+    case lr::PspBindId::LTrigger: return kBtnL;
+    case lr::PspBindId::RTrigger: return kBtnR;
+    case lr::PspBindId::Start: return kBtnStart;
+    case lr::PspBindId::Select: return kBtnSelect;
+    default: return kBtnAccept;
+    }
+}
 
 #ifdef __PSP__
 std::uint32_t read_psp_buttons() {
@@ -154,6 +169,7 @@ std::uint32_t read_psp_buttons() {
     if (pad.Buttons & PSP_CTRL_CROSS) mask |= kBtnAccept;
     if (pad.Buttons & PSP_CTRL_CIRCLE) mask |= kBtnBack;
     if (pad.Buttons & PSP_CTRL_START) mask |= kBtnStart;
+    if (pad.Buttons & PSP_CTRL_SELECT) mask |= kBtnSelect;
     if (pad.Buttons & PSP_CTRL_TRIANGLE) mask |= kBtnTriangle;
     if (pad.Buttons & PSP_CTRL_SQUARE) mask |= kBtnSquare;
     if (pad.Buttons & PSP_CTRL_LTRIGGER) mask |= kBtnL;
@@ -474,7 +490,8 @@ int main(int, char **) {
     bool animate_bg = true;
     bool clock_333 = true;
     lr::TextBoxPrefs box_prefs{};
-    lr::load_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
+    lr::ControlsPrefs ctrl_prefs{};
+    lr::load_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
     g_theme = &lr::get_theme(theme_id);
 
 #ifdef __PSP__
@@ -507,6 +524,7 @@ int main(int, char **) {
     int setting_sel = 0;
     int box_sel = 0;
     int box_scroll = 0;
+    int ctrl_sel = 0;
 
     std::uint32_t prev_buttons = 0;
     const std::uint32_t start_ticks = SDL_GetTicks();
@@ -529,12 +547,22 @@ int main(int, char **) {
                 case SDLK_q: buttons |= kBtnL; break;
                 case SDLK_e: buttons |= kBtnR; break;
                 case SDLK_SPACE: buttons |= kBtnStart; break;
+                case SDLK_TAB: case SDLK_BACKSPACE: buttons |= kBtnSelect; break;
                 default: break;
                 }
             }
         }
         const std::uint32_t pressed = buttons & ~prev_buttons;
         prev_buttons = buttons;
+
+        // Logical action masks driven by user's Controls preferences
+        const std::uint32_t act_ok = bind_to_mask(ctrl_prefs.confirm);
+        const std::uint32_t act_back = bind_to_mask(ctrl_prefs.cancel);
+        const std::uint32_t act_hide = bind_to_mask(ctrl_prefs.hide_ui);
+        const std::uint32_t act_log = bind_to_mask(ctrl_prefs.backlog);
+        const std::uint32_t act_auto = bind_to_mask(ctrl_prefs.auto_mode);
+        const std::uint32_t act_prev_scene = ctrl_prefs.swap_lr ? kBtnR : kBtnL;
+        const std::uint32_t act_next_scene = ctrl_prefs.swap_lr ? kBtnL : kBtnR;
 
         if (screen == Screen::Main) {
             if (pressed & kBtnUp) main_sel = (main_sel + 3) % 4;
@@ -543,7 +571,7 @@ int main(int, char **) {
                 museum.refresh();
                 screen = Screen::Museum;
             }
-            if (pressed & kBtnAccept) {
+            if (pressed & act_ok) {
                 if (main_sel == 0) {
                     vn.stop_audio();
                     if (vn.has_data() && vn.start(true)) screen = Screen::Playing;
@@ -563,25 +591,25 @@ int main(int, char **) {
             if (vn.backlog_open()) {
                 if (pressed & kBtnUp) vn.scroll_backlog(1);
                 if (pressed & kBtnDown) vn.scroll_backlog(-1);
-                if (pressed & (kBtnSquare | kBtnBack | kBtnAccept)) vn.toggle_backlog();
+                if (pressed & (act_log | act_back | act_ok)) vn.toggle_backlog();
             } else if (vn.choosing()) {
                 if (pressed & kBtnUp) vn.move_choice(-1);
                 if (pressed & kBtnDown) vn.move_choice(1);
-                if (pressed & kBtnAccept) vn.advance();
-                if (pressed & kBtnSquare) vn.toggle_backlog();
-                if (pressed & kBtnBack) {
+                if (pressed & act_ok) vn.advance();
+                if (pressed & act_log) vn.toggle_backlog();
+                if (pressed & act_back) {
                     vn.save_progress();
                     vn.stop_audio();
                     screen = Screen::Main;
                 }
             } else {
-                if (pressed & kBtnAccept) vn.advance();
-                if (pressed & kBtnTriangle) vn.toggle_ui();
-                if (pressed & kBtnSquare) vn.toggle_backlog();
-                if (pressed & kBtnStart) vn.toggle_auto_mode();
-                if (pressed & kBtnL) vn.step_scenario(-1);
-                if (pressed & kBtnR) vn.step_scenario(1);
-                if (pressed & kBtnBack) {
+                if (pressed & act_ok) vn.advance();
+                if (pressed & act_hide) vn.toggle_ui();
+                if (pressed & act_log) vn.toggle_backlog();
+                if (pressed & act_auto) vn.toggle_auto_mode();
+                if (pressed & act_prev_scene) vn.step_scenario(-1);
+                if (pressed & act_next_scene) vn.step_scenario(1);
+                if (pressed & act_back) {
                     vn.save_progress();
                     vn.stop_audio();
                     screen = Screen::Main;
@@ -593,12 +621,12 @@ int main(int, char **) {
             if (pressed & (kBtnLeft | kBtnRight)) museum_sel = row * 2 + (col ^ 1);
             if (pressed & kBtnUp) museum_sel = ((row + 2) % 3) * 2 + col;
             if (pressed & kBtnDown) museum_sel = ((row + 1) % 3) * 2 + col;
-            if (pressed & kBtnAccept) {
+            if (pressed & act_ok) {
                 museum.fullscreen_ = false;
                 museum.refresh();
                 screen = Screen::Room;
             }
-            if (pressed & kBtnBack) {
+            if (pressed & act_back) {
                 vn.stop_audio();
                 screen = Screen::Main;
             }
@@ -617,9 +645,9 @@ int main(int, char **) {
                     if (pressed & (kBtnLeft | kBtnUp)) sel = (sel + n - 1) % n;
                     if (pressed & (kBtnRight | kBtnDown)) sel = (sel + 1) % n;
                 }
-                if (pressed & (kBtnAccept | kBtnBack)) museum.fullscreen_ = false;
+                if (pressed & (act_ok | act_back)) museum.fullscreen_ = false;
             } else {
-                if (pressed & kBtnBack) {
+                if (pressed & act_back) {
                     if (museum_sel == kRoomMusic) vn.stop_audio();
                     screen = Screen::Museum;
                 } else if (pressed & kBtnL) {
@@ -635,7 +663,7 @@ int main(int, char **) {
                         if (pressed & kBtnDown) music_state.sel = (music_state.sel + 1) % n;
                         if (pressed & kBtnLeft) music_state.sel = std::max(0, music_state.sel - 7);
                         if (pressed & kBtnRight) music_state.sel = std::min(n - 1, music_state.sel + 7);
-                        if (pressed & kBtnAccept) {
+                        if (pressed & act_ok) {
                             const lr::MuseumEntry &entry = *items[static_cast<std::size_t>(music_state.sel)];
                             if (vn.is_audio_playing() && vn.playing_label() == entry.name) {
                                 vn.stop_audio();
@@ -669,7 +697,7 @@ int main(int, char **) {
                         if (pressed & kBtnDown) sel = (sel + 1) % n;
                         if (pressed & kBtnLeft) sel = std::max(0, sel - 7);
                         if (pressed & kBtnRight) sel = std::min(n - 1, sel + 7);
-                        if (pressed & kBtnAccept) museum.fullscreen_ = true;
+                        if (pressed & act_ok) museum.fullscreen_ = true;
                     }
                 } else {
                     if (pressed & kBtnLeft) switch_room(-1);
@@ -677,39 +705,43 @@ int main(int, char **) {
                 }
             }
         } else if (screen == Screen::PlayNotice) {
-            if (pressed & (kBtnBack | kBtnAccept)) screen = Screen::Main;
+            if (pressed & (act_back | act_ok)) screen = Screen::Main;
         } else if (screen == Screen::Settings) {
-            if (pressed & kBtnUp) setting_sel = (setting_sel + 3) % 4;
-            if (pressed & kBtnDown) setting_sel = (setting_sel + 1) % 4;
-            if (pressed & (kBtnAccept | kBtnLeft | kBtnRight)) {
-                if (setting_sel == 0 && (pressed & kBtnAccept)) {
+            constexpr int kSettingsRows = 5;
+            if (pressed & kBtnUp) setting_sel = (setting_sel + kSettingsRows - 1) % kSettingsRows;
+            if (pressed & kBtnDown) setting_sel = (setting_sel + 1) % kSettingsRows;
+            if (pressed & (act_ok | kBtnLeft | kBtnRight)) {
+                if (setting_sel == 0 && (pressed & act_ok)) {
                     clock_333 = !clock_333;
 #ifdef __PSP__
                     scePowerSetClockFrequency(clock_333 ? 333 : 222, clock_333 ? 333 : 222, clock_333 ? 166 : 111);
 #endif
-                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
-                } else if (setting_sel == 1 && (pressed & kBtnAccept)) {
+                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
+                } else if (setting_sel == 1 && (pressed & act_ok)) {
                     animate_bg = !animate_bg;
-                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
+                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
                 } else if (setting_sel == 2) {
                     theme_id = lr::next_theme(theme_id);
                     g_theme = &lr::get_theme(theme_id);
                     vn.set_theme(g_theme);
-                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
-                } else if (setting_sel == 3 && (pressed & kBtnAccept)) {
+                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
+                } else if (setting_sel == 3 && (pressed & act_ok)) {
                     box_sel = 0;
                     box_scroll = 0;
                     screen = Screen::TextBoxSettings;
+                } else if (setting_sel == 4 && (pressed & act_ok)) {
+                    ctrl_sel = 0;
+                    screen = Screen::ControlsSettings;
                 }
             }
-            if (pressed & kBtnBack) screen = Screen::Main;
+            if (pressed & act_back) screen = Screen::Main;
         } else if (screen == Screen::TextBoxSettings) {
             constexpr int kBoxRows = 9;
             if (pressed & kBtnUp) box_sel = (box_sel + kBoxRows - 1) % kBoxRows;
             if (pressed & kBtnDown) box_sel = (box_sel + 1) % kBoxRows;
             int delta = 0;
             if (pressed & kBtnLeft) delta = -1;
-            else if (pressed & (kBtnRight | kBtnAccept)) delta = 1;
+            else if (pressed & (kBtnRight | act_ok)) delta = 1;
             if (delta != 0) {
                 switch (box_sel) {
                 case 0: box_prefs.screen_effects = !box_prefs.screen_effects; break;
@@ -724,9 +756,42 @@ int main(int, char **) {
                 default: break;
                 }
                 vn.set_textbox_prefs(box_prefs);
-                lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
+                lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
             }
-            if (pressed & kBtnBack) screen = Screen::Settings;
+            if (pressed & act_back) screen = Screen::Settings;
+        } else if (screen == Screen::ControlsSettings) {
+            constexpr int kCtrlRows = 8;
+            if (pressed & kBtnUp) ctrl_sel = (ctrl_sel + kCtrlRows - 1) % kCtrlRows;
+            if (pressed & kBtnDown) ctrl_sel = (ctrl_sel + 1) % kCtrlRows;
+            int delta = 0;
+            if (pressed & kBtnLeft) delta = -1;
+            else if (pressed & (kBtnRight | act_ok)) delta = 1;
+            if (delta != 0) {
+                if (ctrl_sel == 0) {
+                    const lr::PspBindId next = lr::step_psp_bind(ctrl_prefs.confirm, delta);
+                    if (next == ctrl_prefs.cancel) ctrl_prefs.cancel = ctrl_prefs.confirm;
+                    ctrl_prefs.confirm = next;
+                } else if (ctrl_sel == 1) {
+                    const lr::PspBindId next = lr::step_psp_bind(ctrl_prefs.cancel, delta);
+                    if (next == ctrl_prefs.confirm) ctrl_prefs.confirm = ctrl_prefs.cancel;
+                    ctrl_prefs.cancel = next;
+                } else if (ctrl_sel == 2) {
+                    ctrl_prefs.hide_ui = lr::step_psp_bind(ctrl_prefs.hide_ui, delta);
+                } else if (ctrl_sel == 3) {
+                    ctrl_prefs.backlog = lr::step_psp_bind(ctrl_prefs.backlog, delta);
+                } else if (ctrl_sel == 4) {
+                    ctrl_prefs.auto_mode = lr::step_psp_bind(ctrl_prefs.auto_mode, delta);
+                } else if (ctrl_sel == 5) {
+                    ctrl_prefs.swap_lr = !ctrl_prefs.swap_lr;
+                } else if (ctrl_sel == 6) {
+                    const bool is_jp = (ctrl_prefs.confirm == lr::PspBindId::Circle);
+                    lr::apply_controls_preset_jp(ctrl_prefs, !is_jp);
+                } else if (ctrl_sel == 7 && (pressed & act_ok)) {
+                    lr::reset_controls_defaults(ctrl_prefs);
+                }
+                lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
+            }
+            if (pressed & act_back) screen = Screen::Settings;
         }
 
         const float elapsed = static_cast<float>(SDL_GetTicks() - start_ticks) / 1000.f;
@@ -761,7 +826,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 12, "Luminous Rabbit");
-            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.6.0",
+            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.7.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -847,47 +912,78 @@ int main(int, char **) {
             draw_footer(renderer, "X / O: Back");
         } else if (screen == Screen::Settings) {
             draw_title(24, 10, "Settings");
-            draw_button(renderer, 24, 54, 338, 30,
+            draw_button(renderer, 24, 48, 338, 26,
                         clock_333 ? "CPU Clock:  333 MHz (Smooth)" : "CPU Clock:  222 MHz (Stock)",
                         setting_sel == 0, t.accent);
-            draw_button(renderer, 24, 90, 338, 30,
+            draw_button(renderer, 24, 80, 338, 26,
                         t.light_ui ? (animate_bg ? "Clouds & Light Motes:  On" : "Clouds & Light Motes:  Off")
                                    : (animate_bg ? "Starlight & Halo:  On" : "Starlight & Halo:  Off"),
                         setting_sel == 1, t.lavender);
 
             char theme_buf[64];
             std::snprintf(theme_buf, sizeof theme_buf, "Appearance:  <  %s  >", t.name);
-            draw_button(renderer, 24, 126, 338, 30, theme_buf, setting_sel == 2, t.gold);
+            draw_button(renderer, 24, 112, 338, 26, theme_buf, setting_sel == 2, t.gold);
 
             char box_summary[64];
             std::snprintf(box_summary, sizeof box_summary, "VN & Text Box Options  (%d%% · %s)",
                           box_prefs.opacity_pct, lr::display_font_name(box_prefs.display_font));
-            draw_button(renderer, 24, 162, 338, 30, box_summary, setting_sel == 3, t.mint);
+            draw_button(renderer, 24, 144, 338, 26, box_summary, setting_sel == 3, t.mint);
+
+            char ctrl_summary[64];
+            std::snprintf(ctrl_summary, sizeof ctrl_summary, "Controls  (%s / %s · %s)",
+                          lr::psp_bind_short(ctrl_prefs.confirm), lr::psp_bind_short(ctrl_prefs.cancel),
+                          ctrl_prefs.confirm == lr::PspBindId::Circle ? "Japan" : "Western");
+            draw_button(renderer, 24, 176, 338, 26, ctrl_summary, setting_sel == 4, t.accent);
 
             // Soft theme swatch preview card
-            lr::ui_draw_double_card(renderer, 376, 54, 82, 138, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
+            lr::ui_draw_double_card(renderer, 376, 48, 82, 154, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
             if (t.light_ui) {
-                lr::ui_fill_round_rect(renderer, 384, 62, 66, 98, 8, {92, 148, 224, 255});
-                lr::ui_fill_round_rect(renderer, 384, 120, 66, 40, 8, {236, 244, 255, 255});
-                lr::ui_fill_circle(renderer, 408, 114, 10, {255, 255, 255, 240});
-                lr::ui_fill_circle(renderer, 422, 111, 13, {255, 255, 255, 245});
-                lr::ui_fill_circle(renderer, 434, 116, 9, {255, 255, 255, 235});
-                lr::ui_draw_ribbon_bow(renderer, 417, 140, {54, 60, 86, 220}, {255, 255, 255, 255});
+                lr::ui_fill_round_rect(renderer, 384, 56, 66, 112, 8, {92, 148, 224, 255});
+                lr::ui_fill_round_rect(renderer, 384, 124, 66, 44, 8, {236, 244, 255, 255});
+                lr::ui_fill_circle(renderer, 408, 118, 10, {255, 255, 255, 240});
+                lr::ui_fill_circle(renderer, 422, 115, 13, {255, 255, 255, 245});
+                lr::ui_fill_circle(renderer, 434, 120, 9, {255, 255, 255, 235});
+                lr::ui_draw_ribbon_bow(renderer, 417, 146, {54, 60, 86, 220}, {255, 255, 255, 255});
             } else {
-                lr::ui_fill_round_rect(renderer, 384, 62, 66, 98, 8, {24, 24, 58, 255});
-                lr::ui_fill_circle(renderer, 424, 88, 14, {220, 206, 250, 48});
-                lr::ui_fill_circle(renderer, 424, 88, 7, {252, 248, 255, 210});
-                lr::ui_draw_diamond(renderer, 400, 108, 3, {244, 218, 162, 235});
-                lr::ui_draw_ribbon_bow(renderer, 417, 140, {226, 202, 248, 230}, {244, 218, 162, 255});
+                lr::ui_fill_round_rect(renderer, 384, 56, 66, 112, 8, {24, 24, 58, 255});
+                lr::ui_fill_circle(renderer, 424, 86, 14, {220, 206, 250, 48});
+                lr::ui_fill_circle(renderer, 424, 86, 7, {252, 248, 255, 210});
+                lr::ui_draw_diamond(renderer, 400, 112, 3, {244, 218, 162, 235});
+                lr::ui_draw_ribbon_bow(renderer, 417, 146, {226, 202, 248, 230}, {244, 218, 162, 255});
             }
-            st.draw_center(417, 168, t.light_ui ? "Summer" : "Twilight", t.muted, 9, lr::FontKind::Body);
+            st.draw_center(417, 178, t.light_ui ? "Summer" : "Twilight", t.muted, 9, lr::FontKind::Body);
 
-            lr::ui_draw_double_card(renderer, 24, 202, 434, 38, 10, t.panel_bg, t.btn_border_idle, t.panel_inner,
+            lr::ui_draw_double_card(renderer, 24, 210, 434, 30, 10, t.panel_bg, t.btn_border_idle, t.panel_inner,
                                     t.panel_shadow);
-            st.draw_center(kScreenW / 2, 214, "Zero copyrighted assets in git  ·  Settings saved to data/ui.cfg",
+            st.draw_center(kScreenW / 2, 218, "Zero copyrighted assets in git  ·  Settings saved to data/ui.cfg",
                            t.muted, 10, lr::FontKind::Body);
 
-            draw_footer(renderer, "D-Pad: Select    X / Left / Right: Change    O: Back");
+            draw_footer(renderer, "D-Pad: Select    Confirm / </>: Change    Back: Return");
+        } else if (screen == Screen::ControlsSettings) {
+            draw_title(22, 8, "Controls");
+            lr::ui_fill_round_rect(renderer, 330, 12, 128, 18, 9, t.footer_bg);
+            st.draw_center(394, 14, "Saved to data/ui.cfg", t.footer_text, 9, lr::FontKind::Body);
+
+            auto bind_row = [&](int idx, int y, const char *action, const char *val, Color accent) {
+                char line[72];
+                std::snprintf(line, sizeof line, "%s:   <  %s  >", action, val);
+                draw_button(renderer, 22, y, 436, 22, line, ctrl_sel == idx, accent);
+            };
+            bind_row(0, 38, "Confirm / Advance", lr::psp_bind_name(ctrl_prefs.confirm), t.accent);
+            bind_row(1, 63, "Cancel / Back", lr::psp_bind_name(ctrl_prefs.cancel), t.lavender);
+            bind_row(2, 88, "Hide Text Box", lr::psp_bind_name(ctrl_prefs.hide_ui), t.gold);
+            bind_row(3, 113, "Backlog (Log)", lr::psp_bind_name(ctrl_prefs.backlog), t.mint);
+            bind_row(4, 138, "Auto Mode", lr::psp_bind_name(ctrl_prefs.auto_mode), t.accent);
+            draw_toggle_row(renderer, 22, 163, 436, 22, "Swap L / R Scene Skip", ctrl_prefs.swap_lr,
+                            ctrl_sel == 5, t.lavender);
+
+            const bool is_jp = (ctrl_prefs.confirm == lr::PspBindId::Circle);
+            draw_button(renderer, 22, 193, 250, 26,
+                        is_jp ? "Preset:  Japan  (O / X)" : "Preset:  Western  (X / O)",
+                        ctrl_sel == 6, t.gold);
+            draw_button(renderer, 282, 193, 176, 26, "Reset Defaults", ctrl_sel == 7, t.warn);
+
+            draw_footer(renderer, "D-Pad: Select    </> or Confirm: Remap    Back: Return");
         } else if (screen == Screen::TextBoxSettings) {
             draw_title(22, 6, "VN & Text Box Options");
             lr::ui_fill_round_rect(renderer, 334, 10, 126, 18, 9, t.footer_bg);
