@@ -36,7 +36,7 @@
     - `bg/cg`: `339` PNG (`61 MB`) + `5` colores sólidos (`BLACK`, `WHITE`, `0,174,239`, `225,11,11`, `255,255,255`) + `2` duplicados por mayúsculas (**100%**)
     - `char`: `883/883` PNG con alfa (`69 MB`, **100%**)
     - `bgm`: `19/19` `.ogg` (`38 MB`, **100%**)
-    - `se`: `136/136` `.ogg` (`8.2 MB`, **100%**)
+    - `se`: `115` `.ogg` únicos (`136` referencias con alias de mayúsculas, `8.2 MB`, **100%**)
   - `src/vn_engine.hpp` / `src/vn_engine.cpp`: soporte de fondos sólidos en `@Cg` (`BLACK`, `WHITE`, `R,G,B`), métodos `play_file_bgm`/`play_file_se`/`is_audio_playing`/`has_save_file`, y `Mix_HaltChannel(-1)` antes de liberar SFX para evitar uso tras liberación.
   - `src/museum.hpp` / `src/museum.cpp` + `src/main.cpp`: Museo Digital vivo (escaneo portátil con `dirent.h`):
     - **Music & SFX**: lista de `.ogg` (BGM + SE), `X` reproduce/pausa, `Cuadrado` (`S`) detiene, indicador `PLAYING`.

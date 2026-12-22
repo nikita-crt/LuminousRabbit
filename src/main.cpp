@@ -84,7 +84,7 @@ static const RoomInfo kRooms[] = {
     },
     {
         "Gallery",
-        "Local BG/CG & sprite viewer",
+        "BG/CG & sprite viewer",
         {255, 224, 130, 255},
         {},
         0,
@@ -105,7 +105,7 @@ static const RoomInfo kRooms[] = {
     },
     {
         "Stats",
-        "Memory Stick & PC summary",
+        "Local & PC summary",
         {255, 168, 108, 255},
         {},
         0,
@@ -311,8 +311,8 @@ void render_music_room(SDL_Renderer *r, lr::Museum &museum, const lr::VnEngine &
     const std::string playing = vn.is_audio_playing() ? vn.playing_label() : std::string();
     const char *now_ptr = playing.empty() ? "stopped" : playing.c_str();
     char now_buf[64];
-    std::snprintf(now_buf, sizeof now_buf, "Now: %s", truncate_str(now_ptr, 20).c_str());
-    draw_text(r, 260, 66, now_buf, playing.empty() ? kMuted : kMint, 1);
+    std::snprintf(now_buf, sizeof now_buf, "Now: %s", truncate_str(now_ptr, 18).c_str());
+    draw_text(r, 272, 66, now_buf, playing.empty() ? kMuted : kMint, 1);
     fill_rect(r, 30, 80, 420, 1, {62, 78, 126, 160});
 
     for (int row = 0; row < kRows; ++row) {
@@ -666,8 +666,8 @@ int main(int, char **) {
             draw_text(renderer, 22, 18, "Luminous Rabbit", kText, 2);
             draw_text(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.3.0)", kMuted, 1);
 
-            fill_rect(renderer, 22, 54, 210, 16, {62, 24, 30, 220});
-            stroke_rect(renderer, 22, 54, 210, 16, kWarn);
+            fill_rect(renderer, 22, 54, 232, 16, {62, 24, 30, 220});
+            stroke_rect(renderer, 22, 54, 232, 16, kWarn);
             draw_text(renderer, 30, 58, "18+ NSFW / SENSITIVE THEMES", kWarn, 1);
 
             char play_label[64];
@@ -676,10 +676,10 @@ int main(int, char **) {
                               vn.scenario_count() == 1 ? "" : "s");
             else
                 std::snprintf(play_label, sizeof play_label, "Play (no data yet)");
-            draw_button(renderer, 22, 86, 210, 28, play_label, main_sel == 0, kAccent);
-            draw_button(renderer, 22, 122, 210, 28, "Digital Museum", main_sel == 1, kLavender);
-            draw_button(renderer, 22, 158, 210, 28, "Settings", main_sel == 2, kGold);
-            draw_button(renderer, 22, 194, 210, 28, "Exit", main_sel == 3, kWarn);
+            draw_button(renderer, 22, 86, 232, 28, play_label, main_sel == 0, kAccent);
+            draw_button(renderer, 22, 122, 232, 28, "Digital Museum", main_sel == 1, kLavender);
+            draw_button(renderer, 22, 158, 232, 28, "Settings", main_sel == 2, kGold);
+            draw_button(renderer, 22, 194, 232, 28, "Exit", main_sel == 3, kWarn);
 
             fill_rect(renderer, 300, 54, 154, 154, {13, 19, 36, 235});
             stroke_rect(renderer, 300, 54, 154, 154, {92, 122, 184, 180});
