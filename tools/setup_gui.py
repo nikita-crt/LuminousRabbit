@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.6.1"
+APP_VERSION = "1.6.2"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -336,32 +336,39 @@ def _compile_all_scripts(work_dir: Path, log: Callable[[str], None]) -> int:
     return compiled
 
 
+def _is_psp_root(path: Path) -> bool:
+    """Return True only for real PSP Memory Stick roots containing PSP/GAME/."""
+    try:
+        return path.is_dir() and (path / "PSP" / "GAME").is_dir()
+    except OSError:
+        return False
+
+
 def detect_psp_roots() -> list[Path]:
-    """Find connected PSP / PPSSPP Memory Stick roots containing a PSP/ directory."""
+    """Find connected PSP / PPSSPP Memory Stick roots containing a PSP/GAME/ directory."""
     candidates: list[Path] = []
     if os.name == "nt":
         import string
 
         for letter in string.ascii_uppercase:
             root = Path(f"{letter}:\\")
-            try:
-                if root.is_dir() and (root / "PSP").is_dir():
-                    candidates.append(root)
-            except OSError:
-                pass
+            if _is_psp_root(root):
+                candidates.append(root)
     else:
         for base in (Path("/media"), Path("/run/media"), Path("/mnt"), Path("/Volumes")):
             if not base.is_dir():
                 continue
             try:
                 for child in sorted(base.iterdir()):
-                    if child.is_dir() and (child / "PSP").is_dir():
+                    if not child.is_dir():
+                        continue
+                    # Only inspect mounted volumes under /run/media/<user>/<label>, never <user> itself.
+                    if base != Path("/run/media") and _is_psp_root(child):
                         candidates.append(child)
-                    elif child.is_dir():
-                        # Handle /run/media/<user>/<label>/PSP
+                    else:
                         try:
                             for sub in sorted(child.iterdir()):
-                                if sub.is_dir() and (sub / "PSP").is_dir():
+                                if _is_psp_root(sub):
                                     candidates.append(sub)
                         except OSError:
                             pass
@@ -380,16 +387,16 @@ def resolve_install_target(raw_path: Path) -> tuple[Path, bool]:
     low = norm.lower()
     parts = [part.lower() for part in p.parts]
 
-    # Selected the root of a PSP Memory Stick (e.g. E:\ or /media/PSP)
+    # Selected the root of a PSP Memory Stick (e.g. E:\ or /run/media/user/PSP)
+    if _is_psp_root(p):
+        return p / "PSP" / "GAME" / "LuminousRabbit", True
+
+    # Selected E:\PSP directly (has GAME/ inside it)
     try:
-        if p.is_dir() and (p / "PSP").is_dir():
-            return p / "PSP" / "GAME" / "LuminousRabbit", True
+        if parts and parts[-1] == "psp" and p.is_dir() and (p / "GAME").is_dir():
+            return p / "GAME" / "LuminousRabbit", True
     except OSError:
         pass
-
-    # Selected E:\PSP directly
-    if parts and parts[-1] == "psp":
-        return p / "GAME" / "LuminousRabbit", True
 
     # Selected E:\PSP\GAME directly
     if len(parts) >= 2 and parts[-2] == "psp" and parts[-1] == "game":
@@ -935,8 +942,9 @@ def launch_gui() -> int:
 
     root = tk.Tk()
     root.title("Luminous Rabbit Setup — Yosuga no Sora PSP & PC")
-    root.geometry("640x548")
-    root.resizable(False, False)
+    root.geometry("760x620")
+    root.minsize(700, 580)
+    root.resizable(True, True)
     root.configure(bg="#EAF2FF")
 
     # Sora Summer inspired palette
@@ -992,11 +1000,12 @@ def launch_gui() -> int:
             try:
                 info = check_latest_release()
             except Exception as exc:
+                err_msg = str(exc)
                 info = None
                 if not silent:
-                    root.after(0, lambda: (
+                    root.after(0, lambda m=err_msg: (
                         btn_update.configure(text="Check Updates", state="normal"),
-                        messagebox.showwarning("Updater", f"Could not check GitHub Releases:\n{exc}"),
+                        messagebox.showwarning("Updater", f"Could not check GitHub Releases:\n{m}"),
                     ))
                 return
             if info is None:
@@ -1061,12 +1070,14 @@ def launch_gui() -> int:
                         btn_update.configure(text="Up to date!", state="normal"),
                     ))
             except Exception as exc:
-                root.after(0, lambda: (
+                err_msg = str(exc)
+                tag_lbl = str(info.get("tag", ""))
+                root.after(0, lambda m=err_msg, tl=tag_lbl: (
                     busy.__setitem__("running", False),
                     btn_go.configure(state="normal"),
-                    btn_update.configure(text=f"Update -> {info['tag']}", state="normal"),
-                    append_log(f"UPDATE ERROR: {exc}"),
-                    messagebox.showerror("Update Failed", str(exc)),
+                    btn_update.configure(text=f"Update -> {tl}", state="normal"),
+                    append_log(f"UPDATE ERROR: {m}"),
+                    messagebox.showerror("Update Failed", m),
                 ))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1281,18 +1292,19 @@ def launch_gui() -> int:
                     )
                 root.after(0, on_done)
             except Exception as exc:
-                cancelled = "Cancelled by user" in str(exc)
+                err_msg = str(exc)
+                cancelled = "Cancelled by user" in err_msg
 
-                def on_err() -> None:
+                def on_err(m: str = err_msg, c: bool = cancelled) -> None:
                     busy["running"] = False
                     btn_go.configure(text="Convert & Prepare", bg=ACCENT, state="normal")
-                    if cancelled:
+                    if c:
                         status_var.set("Cancelled.")
                         append_log("Conversion cancelled cleanly.")
                     else:
-                        status_var.set(f"Error: {exc}")
-                        append_log(f"ERROR: {exc}")
-                        messagebox.showerror("Conversion Error", str(exc))
+                        status_var.set(f"Error: {m}")
+                        append_log(f"ERROR: {m}")
+                        messagebox.showerror("Conversion Error", m)
                 root.after(0, on_err)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1386,11 +1398,12 @@ def launch_gui() -> int:
                         ),
                     ))
                 except Exception as exc:
-                    win.after(0, lambda: (
+                    err_msg = str(exc)
+                    win.after(0, lambda m=err_msg: (
                         state.__setitem__("fixing", False),
                         btn_rescan.configure(state="normal"),
                         render_report(),
-                        messagebox.showerror("Auto-Fix Error", str(exc), parent=win),
+                        messagebox.showerror("Auto-Fix Error", m, parent=win),
                     ))
 
             threading.Thread(target=worker, daemon=True).start()
@@ -1406,7 +1419,7 @@ def launch_gui() -> int:
     btn_go = tk.Button(
         btn_row, text="Convert & Prepare", command=start_convert,
         bg=ACCENT, activebackground=ACCENT_DARK, fg="#FFFFFF", activeforeground="#FFFFFF",
-        font=("Segoe UI", 10, "bold"), relief="flat", padx=16, pady=7, cursor="hand2",
+        font=("Segoe UI", 9, "bold"), relief="flat", padx=12, pady=7, cursor="hand2",
     )
     btn_go.pack(side="left")
 
@@ -1453,12 +1466,13 @@ def launch_gui() -> int:
                     ),
                 ))
             except Exception as exc:
-                root.after(0, lambda: (
+                err_msg = str(exc)
+                root.after(0, lambda m=err_msg: (
                     busy.__setitem__("running", False),
                     btn_update_psp.configure(state="normal", text="Update PSP"),
                     btn_go.configure(state="normal"),
-                    append_log(f"PSP UPDATE ERROR: {exc}"),
-                    messagebox.showerror("PSP Update Failed", str(exc)),
+                    append_log(f"PSP UPDATE ERROR: {m}"),
+                    messagebox.showerror("PSP Update Failed", m),
                 ))
 
         threading.Thread(target=worker, daemon=True).start()
