@@ -57,6 +57,7 @@ jobs:
             mingw-w64-ucrt-x86_64-SDL2_ttf
             mingw-w64-ucrt-x86_64-SDL2_image
             mingw-w64-ucrt-x86_64-SDL2_mixer
+            mingw-w64-ucrt-x86_64-libvorbis
 
       - name: Build tlg2png.exe & LuminousRabbit.exe
         shell: msys2 {0}
@@ -66,7 +67,7 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -mwindows \
             src/main.cpp src/museum.cpp src/music_player.cpp \
             src/pak_archive.cpp src/soft_ui.cpp src/theme.cpp src/vn_engine.cpp \
-            $(pkg-config --cflags --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer) \
+            $(pkg-config --cflags --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer vorbisfile) \
             -o dist_win/pc_bin/LuminousRabbit.exe
           # Collect runtime DLL dependencies for both binaries (zero manual installs!)
           ldd dist_win/tlg2png.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u | xargs -r cp -t dist_win/
@@ -117,7 +118,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config curl file libglib2.0-0 libpng-dev zlib1g-dev \
             python3 python3-pip python3-tk \
-            libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libsdl2-mixer-dev
+            libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libsdl2-mixer-dev libvorbis-dev
           python3 -m pip install --upgrade pip pillow pyinstaller
 
       - name: Build LuminousRabbitSetup-x86_64.AppImage

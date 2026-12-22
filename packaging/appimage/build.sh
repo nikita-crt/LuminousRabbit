@@ -26,8 +26,8 @@ strip --strip-unneeded "$WORK/tlg2png" || true
 
 echo "==> 2/4 Compiling Linux LuminousRabbit player..."
 CXX="${CXX:-g++}"
-read -r -a SDL_CFLAGS <<< "$(pkg-config --cflags sdl2 SDL2_ttf SDL2_image SDL2_mixer)"
-read -r -a SDL_LIBS <<< "$(pkg-config --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer)"
+read -r -a SDL_CFLAGS <<< "$(pkg-config --cflags sdl2 SDL2_ttf SDL2_image SDL2_mixer vorbisfile)"
+read -r -a SDL_LIBS <<< "$(pkg-config --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer vorbisfile)"
 
 "$CXX" -std=c++17 -O2 -Wall -Wextra \
   "$ROOT/src/main.cpp" \

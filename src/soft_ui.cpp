@@ -8,7 +8,11 @@
 namespace lr {
 namespace {
 
+#ifdef __PSP__
+constexpr std::size_t kMaxCacheEntries = 56;
+#else
 constexpr std::size_t kMaxCacheEntries = 140;
+#endif
 
 void set_col(SDL_Renderer *r, Rgba c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
 

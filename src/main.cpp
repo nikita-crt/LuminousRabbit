@@ -33,7 +33,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.5.0";
+constexpr const char *kVersion = "1.6.0";
 
 enum class GalleryCat {
     AllCg = 0,
@@ -199,7 +199,11 @@ public:
         }
         auto it = cache_.find(bg_name);
         if (it != cache_.end()) return it->second;
+#ifdef __PSP__
+        if (cache_.size() >= 8u) clear();
+#else
         if (cache_.size() >= 16u) clear();
+#endif
         const std::string path = (bg_name.find('/') != std::string::npos) ? bg_name : (data_dir + "/bg/" + bg_name + ".png");
         SDL_Surface *surf = IMG_Load(path.c_str());
         if (surf == nullptr) {
@@ -887,6 +891,10 @@ int main(int argc, char **argv) {
     auto start_movie = [&](int idx) {
         if (idx < 0 || idx >= static_cast<int>(movies.size())) return false;
         vn.stop_audio();
+        vn.release_vram();
+        thumb_cache.clear();
+        museum.destroy_preview();
+        lr::soft_text().clear_cache();
         stop_movie();
         active_movie_idx = idx;
         movie_last_frame = -1;
@@ -904,6 +912,25 @@ int main(int argc, char **argv) {
 
     std::uint32_t prev_buttons = 0;
     const std::uint32_t start_ticks = SDL_GetTicks();
+
+    // Central PSP 2 MB VRAM budget manager: only the active screen holds heavy textures!
+    auto switch_screen = [&](Screen next) {
+        if (next == screen) return;
+        const bool to_play = (next == Screen::Playing || next == Screen::PauseMenu);
+        const bool to_gallery = (next == Screen::Room && (museum_sel == kRoomGallery || museum_sel == kRoomCollection));
+        if (!to_gallery) {
+            thumb_cache.clear();
+            museum.destroy_preview();
+        }
+        if (to_play) {
+            lr::soft_text().clear_cache();
+            vn.restore_vram();
+        } else {
+            vn.release_vram();
+            lr::soft_text().clear_cache();
+        }
+        screen = next;
+    };
 
     while (g_running) {
         std::uint32_t buttons = read_psp_buttons();
@@ -948,29 +975,30 @@ int main(int argc, char **argv) {
             if (pressed & kBtnDown) main_sel = (main_sel + 1) % kMainRows;
             if (pressed & kBtnStart) {
                 museum.refresh();
-                screen = Screen::Museum;
+                switch_screen(Screen::Museum);
             }
             if (pressed & act_ok) {
                 if (main_sel == 0) {
                     vn.stop_audio();
-                    if (vn.has_data() && vn.start(true)) screen = Screen::Playing;
-                    else screen = Screen::PlayNotice;
+                    vn.restore_vram();
+                    if (vn.has_data() && vn.start(true)) switch_screen(Screen::Playing);
+                    else switch_screen(Screen::PlayNotice);
                 } else if (main_sel == 1) {
                     if (vn.has_data()) {
                         save_mode = false;
                         save_return_screen = Screen::Main;
                         slot_sel = 0;
                         save_toast.clear();
-                        screen = Screen::SaveLoad;
+                        switch_screen(Screen::SaveLoad);
                     } else {
-                        screen = Screen::PlayNotice;
+                        switch_screen(Screen::PlayNotice);
                     }
                 } else if (main_sel == 2) {
                     museum.refresh();
-                    screen = Screen::Museum;
+                    switch_screen(Screen::Museum);
                 } else if (main_sel == 3) {
                     settings_return_screen = Screen::Main;
-                    screen = Screen::Settings;
+                    switch_screen(Screen::Settings);
                 } else {
                     g_running = false;
                 }
@@ -1053,7 +1081,7 @@ int main(int argc, char **argv) {
                 } else {
                     vn.save_progress();
                     vn.stop_audio();
-                    screen = Screen::Main;
+                    switch_screen(Screen::Main);
                 }
             }
         } else if (screen == Screen::Flowchart) {
@@ -1075,8 +1103,9 @@ int main(int argc, char **argv) {
             } else if (pressed & act_ok) {
                 if (vn.has_data()) {
                     vn.stop_audio();
+                    vn.restore_vram();
                     if (vn.load_scenario(kFlowNodes[flow_sel].scenario, 0)) {
-                        screen = Screen::Playing;
+                        switch_screen(Screen::Playing);
                     }
                 }
             }
@@ -1110,8 +1139,9 @@ int main(int argc, char **argv) {
                     }
                 } else {
                     vn.stop_audio();
+                    vn.restore_vram();
                     if (vn.load_slot(active_slot)) {
-                        screen = Screen::Playing;
+                        switch_screen(Screen::Playing);
                     } else {
                         save_toast = "Slot " + std::to_string(active_slot) + " is empty";
                         save_toast_until = elapsed + 1.8f;
@@ -1136,17 +1166,19 @@ int main(int argc, char **argv) {
                 museum.fullscreen_ = false;
                 museum.refresh();
                 movies = scan_movies(data_dir);
-                screen = Screen::Room;
+                switch_screen(Screen::Room);
             }
             if (pressed & act_back) {
                 vn.stop_audio();
-                screen = Screen::Main;
+                switch_screen(Screen::Main);
             }
         } else if (screen == Screen::Room) {
             auto switch_room = [&](int delta) {
                 museum.fullscreen_ = false;
                 zoom_hide_hud = false;
                 thumb_cache.clear();
+                museum.destroy_preview();
+                lr::soft_text().clear_cache();
                 museum_sel = (museum_sel + delta + kRoomCount) % kRoomCount;
                 if (museum_sel != kRoomMusic) vn.stop_audio();
             };
@@ -1166,12 +1198,19 @@ int main(int argc, char **argv) {
                     if (pressed & kBtnTriangle) zoom_hide_hud = !zoom_hide_hud;
                     if (can_jump && (pressed & kBtnSquare)) {
                         const std::string target_cg = gallery_items[static_cast<std::size_t>(std::max(0, std::min(sel, n - 1)))].name;
+                        // Free ALL museum/grid/font VRAM BEFORE loading scene textures!
+                        museum.fullscreen_ = false;
+                        zoom_hide_hud = false;
+                        thumb_cache.clear();
+                        museum.destroy_preview();
+                        lr::soft_text().clear_cache();
+                        vn.restore_vram();
                         if (vn.jump_to_cg(target_cg)) {
-                            museum.fullscreen_ = false;
-                            zoom_hide_hud = false;
                             vn.show_toast("Jumped to scene: " + target_cg);
                             screen = Screen::Playing;
                         } else {
+                            vn.release_vram();
+                            museum.fullscreen_ = true;
                             gallery_toast = "No script scene uses " + target_cg;
                             gallery_toast_until = elapsed + 2.0f;
                         }
@@ -1184,7 +1223,7 @@ int main(int argc, char **argv) {
             } else {
                 if (pressed & act_back) {
                     if (museum_sel == kRoomMusic) vn.stop_audio();
-                    screen = Screen::Museum;
+                    switch_screen(Screen::Museum);
                 } else if (pressed & kBtnL) {
                     switch_room(-1);
                 } else if (pressed & kBtnR) {
@@ -1526,7 +1565,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.5.0",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.6.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill

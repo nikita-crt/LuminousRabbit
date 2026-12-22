@@ -163,6 +163,8 @@ public:
     void step_scenario(int delta);
     bool jump_to_cg(const std::string &cg_stem);
     void show_toast(const std::string &msg, float duration = 1.6f);
+    void release_vram();
+    void restore_vram();
     void tick_playtime(float elapsed);
     void render(float elapsed);
 
@@ -202,11 +204,11 @@ private:
     void play_env_se(const std::string &name);
     void stop_env_se();
     void play_voice(const std::string &name);
-    void schedule_next_voice_prefetch();
-    void stop_voice_prefetch();
+    void stop_voice();
     void ensure_cg_index();
     void clear_char_textures();
     void clear_prev_bg();
+    void load_bg_into_slot(SDL_Texture *&tex, int &tw, int &th, const std::string &key);
 
     void save_global_data() const;
     void load_global_data();
@@ -261,18 +263,23 @@ private:
     bool backlog_open_{};
     int backlog_sel_{};
 
-    // Current & transitioning background + camera + tone
+    // Current & transitioning background + camera + tone (single reusable streaming textures)
     SDL_Texture *bg_texture_{};
+    int bg_tex_w_{};
+    int bg_tex_h_{};
     SDL_Color bg_solid_{0, 0, 0, 255};
     bool bg_is_solid_{true};
     std::string bg_name_;
 
     SDL_Texture *prev_bg_texture_{};
+    int prev_bg_tex_w_{};
+    int prev_bg_tex_h_{};
     SDL_Color prev_bg_solid_{0, 0, 0, 255};
     bool prev_bg_is_solid_{true};
     float bg_fade_start_{-1.f};
     float bg_fade_dur_{0.38f};
     bool bg_fade_active_{};
+    bool vram_released_{};
 
     int cam_from_x_{}, cam_from_y_{}, cam_to_x_{}, cam_to_y_{};
     float cam_start_{-1.f}, cam_dur_{0.6f};
@@ -303,20 +310,12 @@ private:
     bool cg_index_built_{};
     std::map<std::string, std::pair<std::string, std::size_t>> cg_index_;
 
-    // Audio mixer (BGM music, ch0=SFX, ch1=Voice, ch2=EnvSE ambient loop)
+    // Audio mixer (BGM music, ch0=SFX, ch2=EnvSE ambient loop, streamed Vorbis Voice)
     bool audio_ready_{};
     PakArchive voice_pak_;
-    PakArchive prefetch_pak_;
-    std::vector<std::uint8_t> voice_buf_;
-    SDL_mutex *prefetch_mtx_{};
-    SDL_Thread *prefetch_thread_{};
-    std::string prefetch_req_key_;
-    std::string prefetch_ready_key_;
-    Mix_Chunk *prefetch_ready_chunk_{};
     Mix_Music *bgm_{};
     std::string bgm_name_;
     Mix_Chunk *se_{};
-    Mix_Chunk *voice_chunk_{};
     Mix_Chunk *env_se_chunk_{};
     std::string env_se_name_;
     std::string playing_label_;
