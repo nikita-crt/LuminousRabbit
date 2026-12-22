@@ -107,6 +107,16 @@ def resize_char(img: Image.Image) -> Image.Image:
     return img.resize((nw, PSP_H), Image.Resampling.LANCZOS)
 
 
+def _hidden_subprocess_kwargs() -> dict:
+    """Prevent flashing black CMD windows when invoked from a Windows --windowed GUI."""
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        return {"creationflags": 0x08000000, "startupinfo": si}  # CREATE_NO_WINDOW
+    return {}
+
+
 def convert_image(
     tlg2png: Path,
     tmp_dir: Path,
@@ -126,7 +136,11 @@ def convert_image(
         tmp_tlg = tmp_dir / f"{tag}.tlg"
         tmp_png = tmp_dir / f"{tag}.png"
         tmp_tlg.write_bytes(raw)
-        res = subprocess.run([str(tlg2png), str(tmp_tlg), str(tmp_png)], capture_output=True)
+        res = subprocess.run(
+            [str(tlg2png), str(tmp_tlg), str(tmp_png)],
+            capture_output=True,
+            **_hidden_subprocess_kwargs(),
+        )
         tmp_tlg.unlink(missing_ok=True)
         if res.returncode != 0 or not tmp_png.is_file():
             tmp_png.unlink(missing_ok=True)
@@ -153,31 +167,36 @@ def convert_image(
     return False
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Build PSP-ready data/ folder for Luminous Rabbit.")
-    parser.add_argument("--game-dir", type=Path, required=True)
-    parser.add_argument("--work", type=Path, required=True)
-    parser.add_argument("--out", type=Path, default=None)
-    parser.add_argument("--scenarios", nargs="*", default=None, help="Scenario stems (default: all)")
-    parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 4), help="Parallel worker threads")
-    parser.add_argument("--optimize-png", action="store_true", help="Run slower Pillow PNG optimize pass")
-    parser.add_argument("--include-voices", action="store_true", help="Also extract voice.xp3 .ogg lines (~900 MB)")
-    args = parser.parse_args()
+def run_build(
+    game_dir: Path,
+    work_dir: Path,
+    out_dir: Optional[Path] = None,
+    scenarios: Optional[List[str]] = None,
+    jobs: Optional[int] = None,
+    optimize_png: bool = False,
+    include_voices: bool = False,
+    progress_cb: Optional[Callable[[str, int, int], None]] = None,
+    cancel_flag: Optional[threading.Event] = None,
+) -> int:
+    def check_cancel() -> None:
+        if cancel_flag is not None and cancel_flag.is_set():
+            raise RuntimeError("Cancelled by user.")
 
     t0 = time.monotonic()
-    out = args.out or (args.work / "psp_data")
-    tlg2png = args.work / "bin" / ("tlg2png.exe" if os.name == "nt" else "tlg2png")
+    n_jobs = jobs if jobs is not None else min(12, os.cpu_count() or 4)
+    out = out_dir or (work_dir / "psp_data")
+    tlg2png = work_dir / "bin" / ("tlg2png.exe" if os.name == "nt" else "tlg2png")
     if not tlg2png.is_file():
-        alt = args.work / "bin" / "tlg2png"
-        tlg2png = alt if alt.is_file() else args.work / "bin" / "tlg2png.exe"
+        alt = work_dir / "bin" / "tlg2png"
+        tlg2png = alt if alt.is_file() else work_dir / "bin" / "tlg2png.exe"
     if not tlg2png.is_file():
         raise SystemExit(f"Missing {tlg2png} — compile tools/tlg2png.c first.")
 
-    scripts_src = args.work / "compiled" / "scripts"
+    scripts_src = work_dir / "compiled" / "scripts"
     scripts_out = out / "scripts"
     scripts_out.mkdir(parents=True, exist_ok=True)
 
-    wanted = [s.removesuffix(".lrvn").removesuffix(".ks") for s in (args.scenarios or [])]
+    wanted = [s.removesuffix(".lrvn").removesuffix(".ks") for s in (scenarios or [])]
     if not wanted:
         wanted = sorted(p.stem for p in scripts_src.glob("*.lrvn"))
 
@@ -188,6 +207,7 @@ def main() -> int:
     copied_scripts: List[str] = []
 
     for stem in wanted:
+        check_cancel()
         src = scripts_src / f"{stem}.lrvn"
         if not src.is_file():
             continue
@@ -203,17 +223,17 @@ def main() -> int:
     print(f"Scanned {len(copied_scripts)} scripts: refs bg/cg={len(cgs)} char={len(chars)} bgm={len(bgms)} se={len(ses)}", flush=True)
 
     # Index archives in priority order (patch overrides parts/event/char).
-    patch_p = args.game_dir / "patch.xp3"
-    parts_p = args.game_dir / "parts.xp3"
-    event_p = args.game_dir / "event.xp3"
-    char_p = args.game_dir / "char.xp3"
+    patch_p = game_dir / "patch.xp3"
+    parts_p = game_dir / "parts.xp3"
+    event_p = game_dir / "event.xp3"
+    char_p = game_dir / "char.xp3"
 
     patch_idx = index_archive(patch_p)
     parts_idx = index_archive(parts_p)
     event_idx = index_archive(event_p)
     char_idx = index_archive(char_p)
 
-    tmp_dir = args.work / "tmp_conv"
+    tmp_dir = work_dir / "tmp_conv"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
     archive_locks: Dict[Path, threading.Lock] = {
@@ -264,27 +284,39 @@ def main() -> int:
         if not todo:
             return done, missing
 
-        print(f"Converting {len(todo)} {label} images ({done} already cached, jobs={args.jobs})...", flush=True)
+        print(f"Converting {len(todo)} {label} images ({done} already cached, jobs={n_jobs})...", flush=True)
         failed: List[str] = []
         completed = 0
 
         def worker(item: Tuple[str, Path, xp3_extract.Entry, Path]) -> Tuple[str, bool]:
+            if cancel_flag is not None and cancel_flag.is_set():
+                return item[0], False
             name, ap, entry, dest = item
             raw = read_xp3(ap, entry)
-            ok = convert_image(tlg2png, tmp_dir, raw, entry.name, dest, is_char, optimize=args.optimize_png)
+            if cancel_flag is not None and cancel_flag.is_set():
+                return name, False
+            ok = convert_image(tlg2png, tmp_dir, raw, entry.name, dest, is_char, optimize=optimize_png)
             return name, ok
 
-        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        pool = ThreadPoolExecutor(max_workers=max(1, n_jobs))
+        try:
             futures = [pool.submit(worker, item) for item in todo]
             for fut in as_completed(futures):
+                if cancel_flag is not None and cancel_flag.is_set():
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise RuntimeError("Cancelled by user.")
                 name, ok = fut.result()
                 completed += 1
                 if ok:
                     done += 1
                 else:
                     failed.append(name)
+                if progress_cb is not None and (completed % 10 == 0 or completed == len(todo)):
+                    progress_cb(label, completed, len(todo))
                 if completed % 100 == 0 or completed == len(todo):
                     print(f"  {label}: {completed}/{len(todo)} ({time.monotonic() - t0:.1f}s)", flush=True)
+        finally:
+            pool.shutdown(wait=cancel_flag is None or not cancel_flag.is_set(), cancel_futures=True)
 
         return done, missing + failed
 
@@ -310,6 +342,7 @@ def main() -> int:
     missing_bgm: List[str] = []
     n_bgm = 0
     for name in sorted(bgms):
+        check_cancel()
         if copy_ogg(name, "bgm"):
             n_bgm += 1
         else:
@@ -318,20 +351,22 @@ def main() -> int:
     missing_se: List[str] = []
     n_se = 0
     for name in sorted(ses):
+        check_cancel()
         if copy_ogg(name, "se"):
             n_se += 1
         else:
             missing_se.append(name)
 
     n_voice = 0
-    if args.include_voices:
-        voice_p = args.game_dir / "voice.xp3"
+    if include_voices:
+        voice_p = game_dir / "voice.xp3"
         if voice_p.is_file():
             voice_out = out / "voice"
             voice_out.mkdir(parents=True, exist_ok=True)
             print("Extracting optional voice.xp3 .ogg files...", flush=True)
             with voice_p.open("rb") as fp:
                 for entry in xp3_extract.open_xp3(voice_p):
+                    check_cancel()
                     ep = Path(entry.name)
                     if ep.suffix.lower() != ".ogg":
                         continue
@@ -366,6 +401,27 @@ def main() -> int:
             extra = f" ... (+{len(items) - 12} more)" if len(items) > 12 else ""
             print(f"  missing {label} ({len(items)}): {sample}{extra}")
     return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Build PSP-ready data/ folder for Luminous Rabbit.")
+    parser.add_argument("--game-dir", type=Path, required=True)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--scenarios", nargs="*", default=None, help="Scenario stems (default: all)")
+    parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 4), help="Parallel worker threads")
+    parser.add_argument("--optimize-png", action="store_true", help="Run slower Pillow PNG optimize pass")
+    parser.add_argument("--include-voices", action="store_true", help="Also extract voice.xp3 .ogg lines (~900 MB)")
+    args = parser.parse_args()
+    return run_build(
+        game_dir=args.game_dir,
+        work_dir=args.work,
+        out_dir=args.out,
+        scenarios=args.scenarios,
+        jobs=args.jobs,
+        optimize_png=args.optimize_png,
+        include_voices=args.include_voices,
+    )
 
 
 if __name__ == "__main__":

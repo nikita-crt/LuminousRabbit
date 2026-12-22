@@ -14,10 +14,21 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _hidden_subprocess_kwargs() -> dict:
+    """Prevent flashing CMD windows when run from a Windows --windowed GUI."""
+    if os.name == "nt":
+        si = subprocess.STARTUPINFO()
+        si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        si.wShowWindow = 0  # SW_HIDE
+        return {"creationflags": 0x08000000, "startupinfo": si}  # CREATE_NO_WINDOW
+    return {}
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import xp3_extract
@@ -37,10 +48,12 @@ def convert_one(src_mpg: Path, dest_dir: Path, fps: int) -> None:
             str(frames_dir / "%05d.jpg"),
         ],
         check=True,
+        **_hidden_subprocess_kwargs(),
     )
     subprocess.run(
         ["ffmpeg", "-y", "-i", str(src_mpg), "-vn", "-ar", "44100", "-ac", "2", "-c:a", "libvorbis", "-q:a", "4", str(audio_ogg)],
         check=True,
+        **_hidden_subprocess_kwargs(),
     )
     frame_count = len(list(frames_dir.glob("*.jpg")))
     (dest_dir / "meta.txt").write_text(f"fps={fps}\nframes={frame_count}\n", encoding="utf-8")

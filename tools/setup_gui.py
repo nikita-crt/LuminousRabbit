@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -404,18 +404,23 @@ def run_conversion(
         progress(0.28, "Converting images, backgrounds, sprites, BGM & SFX (local SSD/HDD)...")
         log("Running multi-threaded PSP asset builder (480x272)...")
         jobs = max(2, min(12, os.cpu_count() or 4))
-        old_argv = sys.argv[:]
-        try:
-            sys.argv = [
-                "build_psp_data.py",
-                "--game-dir", str(game_dir),
-                "--work", str(work),
-                "--out", str(staged_data),
-                "--jobs", str(jobs),
-            ]
-            build_psp_data.main()
-        finally:
-            sys.argv = old_argv
+
+        def _asset_progress(label: str, done_n: int, total_n: int) -> None:
+            ratio = done_n / max(1, total_n)
+            if label == "bg/cg":
+                frac = 0.28 + 0.10 * ratio
+            else:
+                frac = 0.38 + 0.12 * ratio
+            progress(frac, f"Converting {label} ({done_n:,} / {total_n:,})...")
+
+        build_psp_data.run_build(
+            game_dir=game_dir,
+            work_dir=work,
+            out_dir=staged_data,
+            jobs=jobs,
+            progress_cb=_asset_progress,
+            cancel_flag=cancel_flag,
+        )
         check_cancel()
 
         if include_voices and status.get("voice.xp3"):
@@ -793,6 +798,9 @@ def launch_gui() -> int:
     def start_convert() -> None:
         if busy["running"]:
             cancel_event.set()
+            btn_go.configure(text="Cancelling...", state="disabled")
+            status_var.set("Cancelling — stopping worker threads...")
+            append_log("Cancel requested — stopping...")
             return
         gpath = Path(game_var.get().strip())
         opath = Path(out_var.get().strip())
@@ -831,12 +839,18 @@ def launch_gui() -> int:
                     )
                 root.after(0, on_done)
             except Exception as exc:
+                cancelled = "Cancelled by user" in str(exc)
+
                 def on_err() -> None:
                     busy["running"] = False
-                    btn_go.configure(text="Convert & Prepare", bg=ACCENT)
-                    status_var.set(f"Error: {exc}")
-                    append_log(f"ERROR: {exc}")
-                    messagebox.showerror("Conversion Error", str(exc))
+                    btn_go.configure(text="Convert & Prepare", bg=ACCENT, state="normal")
+                    if cancelled:
+                        status_var.set("Cancelled.")
+                        append_log("Conversion cancelled cleanly.")
+                    else:
+                        status_var.set(f"Error: {exc}")
+                        append_log(f"ERROR: {exc}")
+                        messagebox.showerror("Conversion Error", str(exc))
                 root.after(0, on_err)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -862,6 +876,11 @@ def launch_gui() -> int:
 
 
 def main() -> int:
+    # PyInstaller --windowed builds on Windows set stdout/stderr to None; guard print(..., flush=True).
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     parser = argparse.ArgumentParser(description="Luminous Rabbit GUI/CLI Setup Tool")
     parser.add_argument("--cli", action="store_true", help="Run without GUI")
     parser.add_argument("--game-dir", type=Path, help="Path to Yosuga no Sora PC copy")
