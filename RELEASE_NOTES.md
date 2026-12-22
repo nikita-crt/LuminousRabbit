@@ -1,5 +1,14 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.8
+
+### Fixed
+
+- **Windows `Check & Fix -> Auto-Fix` hanging on `Rebuilding fixed sprites & Event CGs...`:** previously `repair_install()` passed an empty temporary `work_dir` missing `tlg2png.exe`, causing a silent `SystemExit` inside the worker thread. It now uses the bundled `tlg2png` binary directly via a new `recomposite_existing_data()` fast path: stages all fixed PNGs on your fast PC SSD first (`8% -> 70%`), then copies them sequentially to PSP USB (`70% -> 98%`) with zero FAT32 thrashing, and catches `SystemExit` cleanly so errors are always shown.
+- **Backlog / Auto Mode duplicate lines:** `load_state_file()` now loads scenarios with `auto_run=false` before fast-forwarding (stopping line `0` from sneaking into history on resume), and `push_backlog()` deduplicates against the last 16 entries so jumping/reloading never appends a repeated line.
+
+---
+
 ## v1.9.7
 
 ### Fixed

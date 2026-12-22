@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.7"
+APP_VERSION = "1.9.8"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -819,24 +819,32 @@ def repair_install(
             import build_psp_data
             import tempfile
 
-            log(f"Recompositing 411 diff sprites + 59 Event CGs from {src}...")
+            tlg_bin = find_tlg2png()
+            if tlg_bin is None or not tlg_bin.is_file():
+                raise RuntimeError("Bundled tlg2png executable not found — re-download LuminousRabbitSetup.")
+            log(f"Recompositing 411 diff sprites + 59 Event CGs on PC first (from {src})...")
             if progress:
-                progress(0.1, "Rebuilding fixed sprites & Event CGs...")
+                progress(0.05, "Reading char.xp3 & event.xp3 tables...")
             with tempfile.TemporaryDirectory(prefix="lr_recomp_") as td:
                 work_dir = Path(td)
-                rc = build_psp_data.run_build(
+
+                def _rc_prog(phase: str, cur: int, tot: int) -> None:
+                    if not progress:
+                        return
+                    if phase == "build":
+                        progress(0.08 + 0.62 * (cur / max(1, tot)), f"Fixing sprites & CGs on PC: {cur:,}/{tot:,}")
+                    else:
+                        progress(0.70 + 0.28 * (cur / max(1, tot)), f"Copying fixed PNGs to PSP: {cur:,}/{tot:,}")
+
+                ch_ok, bg_ok = build_psp_data.recomposite_existing_data(
                     game_dir=src,
+                    tlg2png=tlg_bin,
                     work_dir=work_dir,
-                    out_dir=target / "data",
-                    recomposite=True,
-                    progress_cb=lambda lbl, cur, tot: progress(
-                        0.1 + 0.85 * (cur / max(1, tot)), f"Fixing {lbl}: {cur:,}/{tot:,}"
-                    ) if progress else None,
+                    target_data_dir=target / "data",
+                    progress_cb=_rc_prog,
                 )
-            if rc != 0:
-                raise RuntimeError("Sprite recompositing failed — check the log for details.")
-            actions.append("Recomposited all diff-patch sprites & Event CGs in data/")
-            log("Recompositing complete!")
+            actions.append(f"Recomposited {ch_ok:,} sprites + {bg_ok:,} Event CGs (saves & audio untouched)")
+            log(f"Recompositing complete: {ch_ok:,} char + {bg_ok:,} bg -> {target / 'data'}")
         elif fix == "copy_movies_cache" and src is not None and src.is_dir():
             dst_movies = target / "data" / "movies"
             dst_movies.mkdir(parents=True, exist_ok=True)
@@ -1631,8 +1639,8 @@ def launch_gui() -> int:
                             parent=win,
                         ),
                     ))
-                except Exception as exc:
-                    err_msg = str(exc)
+                except (Exception, SystemExit) as exc:
+                    err_msg = str(exc) or type(exc).__name__
                     win.after(0, lambda m=err_msg: (
                         state.__setitem__("fixing", False),
                         btn_rescan.configure(state="normal"),

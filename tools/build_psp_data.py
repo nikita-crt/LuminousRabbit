@@ -214,6 +214,165 @@ def convert_image(
     return True
 
 
+def recomposite_existing_data(
+    game_dir: Path,
+    tlg2png: Path,
+    work_dir: Path,
+    target_data_dir: Path,
+    jobs: Optional[int] = None,
+    progress_cb: Optional[Callable[[str, int, int], None]] = None,
+    cancel_flag: Optional[threading.Event] = None,
+) -> Tuple[int, int]:
+    """Fast standalone updater: rebuild ONLY existing diff-patch sprites & Event CGs.
+
+    Stages all converted PNGs on local PC disk first (fast parallel threads), then copies
+    them sequentially into target_data_dir so PSP USB transfers never stall or thrash.
+    Returns (fixed_char_count, fixed_bg_count).
+    """
+    if not tlg2png.is_file():
+        raise RuntimeError(f"Missing tlg2png binary at {tlg2png}")
+    stage_dir = work_dir / "stage"
+    tmp_dir = work_dir / "tmp_conv"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    patch_p = game_dir / "patch.xp3"
+    event_p = game_dir / "event.xp3"
+    char_p = game_dir / "char.xp3"
+    patch_idx = index_archive(patch_p) if patch_p.is_file() else {}
+    event_idx = index_archive(event_p) if event_p.is_file() else {}
+    char_idx = index_archive(char_p) if char_p.is_file() else {}
+
+    char_comp = load_composite_tables(char_p, char_idx)
+    event_comp = load_composite_tables(event_p, event_idx)
+
+    # Determine which diff-patch PNGs are present in target_data_dir (no need to re-read scripts/).
+    bg_targets = sorted(
+        p.stem.lower()
+        for p in (target_data_dir / "bg").glob("*.png")
+        if p.stem.lower() in event_comp
+    ) if (target_data_dir / "bg").is_dir() else []
+    char_targets = sorted(
+        p.stem.lower()
+        for p in (target_data_dir / "char").glob("*.png")
+        if p.stem.lower() in char_comp
+    ) if (target_data_dir / "char").is_dir() else []
+
+    total_work = max(1, len(bg_targets) + len(char_targets))
+    archive_locks: Dict[Path, threading.Lock] = {
+        patch_p: threading.Lock(),
+        event_p: threading.Lock(),
+        char_p: threading.Lock(),
+    }
+    archive_handles: Dict[Path, object] = {}
+
+    def read_xp3(ap: Path, entry: xp3_extract.Entry) -> bytes:
+        with archive_locks[ap]:
+            fp = archive_handles.get(ap)
+            if fp is None:
+                fp = ap.open("rb", buffering=1024 * 1024)
+                archive_handles[ap] = fp
+            return xp3_extract.read_entry(fp, entry)
+
+    def find_img(name: str, is_char: bool) -> Optional[Tuple[Path, xp3_extract.Entry]]:
+        key = name.lower()
+        order = [(patch_p, patch_idx), (char_p, char_idx)] if is_char else [(patch_p, patch_idx), (event_p, event_idx)]
+        for ap, idx in order:
+            for ext in (".tlg", ".png"):
+                e = idx.get(f"{key}{ext}")
+                if e is not None:
+                    return ap, e
+        return None
+
+    n_jobs = jobs if jobs is not None else min(10, os.cpu_count() or 4)
+    done_total = 0
+
+    def run_stage(keys: List[str], subdir: str, is_char: bool, comp_table: Dict[str, Tuple[str, str, int, int]]) -> int:
+        nonlocal done_total
+        if not keys:
+            return 0
+        out_sub = stage_dir / subdir
+        out_sub.mkdir(parents=True, exist_ok=True)
+        base_cache: Dict[str, Optional[Image.Image]] = {}
+        base_lock = threading.Lock()
+
+        def get_base(bkey: str) -> Optional[Image.Image]:
+            with base_lock:
+                if bkey in base_cache:
+                    return base_cache[bkey]
+            bf = find_img(bkey, is_char)
+            bimg = None
+            if bf is not None:
+                bimg = decode_raw_to_pil(tlg2png, tmp_dir, read_xp3(bf[0], bf[1]), bf[1].name, f"b_{subdir}_{bkey}")
+            with base_lock:
+                base_cache[bkey] = bimg
+            return bimg
+
+        def worker(key: str) -> bool:
+            if cancel_flag is not None and cancel_flag.is_set():
+                return False
+            found = find_img(key, is_char)
+            if found is None:
+                return False
+            bkey, _, dx, dy = comp_table[key]
+            return convert_image(
+                tlg2png,
+                tmp_dir,
+                read_xp3(found[0], found[1]),
+                found[1].name,
+                out_sub / f"{key}.png",
+                is_char,
+                optimize=False,
+                overwrite=True,
+                base_img=get_base(bkey),
+                diff_xy=(dx, dy),
+            )
+
+        ok_cnt = 0
+        with ThreadPoolExecutor(max_workers=max(1, n_jobs)) as pool:
+            futs = [pool.submit(worker, k) for k in keys]
+            for fut in as_completed(futs):
+                if cancel_flag is not None and cancel_flag.is_set():
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    raise RuntimeError("Cancelled by user.")
+                if fut.result():
+                    ok_cnt += 1
+                done_total += 1
+                if progress_cb is not None and (done_total % 5 == 0 or done_total == total_work):
+                    progress_cb("build", done_total, total_work)
+        base_cache.clear()
+        return ok_cnt
+
+    try:
+        bg_ok = run_stage(bg_targets, "bg", False, event_comp)
+        ch_ok = run_stage(char_targets, "char", True, char_comp)
+    finally:
+        for fp in archive_handles.values():
+            try:
+                fp.close()
+            except Exception:
+                pass
+
+    # Sequential single-threaded copy onto PSP USB (dramatically faster & safer on FAT32!).
+    staged_files = []
+    for sub in ("bg", "char"):
+        sdir = stage_dir / sub
+        if sdir.is_dir():
+            for p in sorted(sdir.glob("*.png")):
+                staged_files.append((p, target_data_dir / sub / p.name))
+    n_copy = max(1, len(staged_files))
+    for i, (src_p, dst_p) in enumerate(staged_files):
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src_p, dst_p)
+        if progress_cb is not None and (i % 5 == 0 or i + 1 == n_copy):
+            progress_cb("copy", i + 1, n_copy)
+
+    (target_data_dir / ".sprites_composited_v1").write_text(
+        f"char_comp={len(char_comp)}\nevent_comp={len(event_comp)}\n", encoding="utf-8"
+    )
+    return ch_ok, bg_ok
+
+
 def run_build(
     game_dir: Path,
     work_dir: Path,

@@ -625,7 +625,12 @@ bool VnEngine::eval_condition(const std::string &raw_expr) const {
 void VnEngine::push_backlog(const std::string &speaker, const std::string &voice, const std::string &line,
                             const std::string &scenario, std::size_t pc) {
     if (line.empty()) return;
-    if (!backlog_.empty() && backlog_.back().scenario == scenario && backlog_.back().pc == pc) return;
+    // Deduplicate against recent entries so jumps/reloads never repeat the same dialogue line.
+    const std::size_t start = (backlog_.size() > 16u) ? (backlog_.size() - 16u) : 0u;
+    for (std::size_t i = backlog_.size(); i > start; --i) {
+        const BacklogEntry &prev = backlog_[i - 1u];
+        if (prev.scenario == scenario && prev.pc == pc) return;
+    }
     backlog_.push_back(BacklogEntry{speaker, voice, line, scenario, pc});
     if (backlog_.size() > kMaxBacklog) backlog_.erase(backlog_.begin());
 }
@@ -2126,7 +2131,7 @@ bool VnEngine::load_state_file(const std::string &path) {
     if (!read_save_file(path, saved)) return false;
     flags_.clear();
     for (int fid : saved.flags) flags_.insert(fid);
-    if (!load_scenario(saved.scenario, 0)) return false;
+    if (!load_scenario(saved.scenario, 0, false)) return false;
     while (pc_ < saved.pc && pc_ < ops_.size()) {
         const Instruction &ins = ops_[pc_++];
         if (ins.opcode == OP_CG && !ins.args.empty()) {
