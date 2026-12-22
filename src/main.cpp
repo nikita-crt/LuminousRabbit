@@ -32,7 +32,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.1.2";
+constexpr const char *kVersion = "1.2.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -1287,7 +1287,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.1.2",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.2.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -1585,12 +1585,12 @@ int main(int, char **) {
             draw_title(24, 14, "VN Engine Status");
             lr::ui_draw_double_card(renderer, 20, 58, 440, 166, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
             st.draw(38, 76, "No converted game data found in:", t.muted, 11, lr::FontKind::Body);
-            st.draw(38, 96, "ms0:/PSP/GAME/LuminousRabbit/data/", t.gold, 11, lr::FontKind::Body);
+            st.draw(38, 96, "ms0:/PSP/GAME/LuminousRabbit/data/", t.accent, 11, lr::FontKind::Body);
             lr::ui_draw_lace_divider(renderer, 36, 120, 408, t.divider, t.accent);
-            st.draw(38, 130, "How to generate your local data:", t.accent, 11, lr::FontKind::Title);
-            st.draw(38, 152, "1.  Run tools/kag_compile.py on your PC copy", t.text, 11, lr::FontKind::Body);
-            st.draw(38, 170, "2.  Run tools/build_psp_data.py  ->  psp_data/", t.text, 11, lr::FontKind::Body);
-            st.draw(38, 188, "3.  Copy psp_data/ as data/ beside EBOOT.PBP", t.text, 11, lr::FontKind::Body);
+            st.draw(38, 130, "How to install cleanly:", t.accent, 12, lr::FontKind::Title);
+            st.draw(38, 152, "1.  Run LuminousRabbitSetup.exe on your PC", t.text, 11, lr::FontKind::Body);
+            st.draw(38, 170, "2.  Click 'Detect PSP' (or select your PSP drive)", t.text, 11, lr::FontKind::Body);
+            st.draw(38, 188, "3.  Keep EBOOT.PBP + data/ in PSP/GAME/LuminousRabbit/", t.text, 11, lr::FontKind::Body);
             draw_footer_icons(renderer, {
                 {bind_to_icon(ctrl_prefs.confirm), "Back"},
                 {bind_to_icon(ctrl_prefs.cancel), "Return"},

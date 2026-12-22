@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.2.0"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -262,6 +262,78 @@ def _compile_all_scripts(work_dir: Path, log: Callable[[str], None]) -> int:
     return compiled
 
 
+def detect_psp_roots() -> list[Path]:
+    """Find connected PSP / PPSSPP Memory Stick roots containing a PSP/ directory."""
+    candidates: list[Path] = []
+    if os.name == "nt":
+        import string
+
+        for letter in string.ascii_uppercase:
+            root = Path(f"{letter}:\\")
+            try:
+                if root.is_dir() and (root / "PSP").is_dir():
+                    candidates.append(root)
+            except OSError:
+                pass
+    else:
+        for base in (Path("/media"), Path("/run/media"), Path("/mnt"), Path("/Volumes")):
+            if not base.is_dir():
+                continue
+            try:
+                for child in sorted(base.iterdir()):
+                    if child.is_dir() and (child / "PSP").is_dir():
+                        candidates.append(child)
+                    elif child.is_dir():
+                        # Handle /run/media/<user>/<label>/PSP
+                        try:
+                            for sub in sorted(child.iterdir()):
+                                if sub.is_dir() and (sub / "PSP").is_dir():
+                                    candidates.append(sub)
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+    return candidates
+
+
+def resolve_install_target(raw_path: Path) -> tuple[Path, bool]:
+    """Normalize a user-selected output folder so PSP installs ALWAYS land in PSP/GAME/LuminousRabbit/.
+
+    Returns (final_dir, is_psp_layout).
+    """
+    p = Path(str(raw_path).strip())
+    norm = str(p).replace("\\", "/").rstrip("/")
+    low = norm.lower()
+    parts = [part.lower() for part in p.parts]
+
+    # Selected the root of a PSP Memory Stick (e.g. E:\ or /media/PSP)
+    try:
+        if p.is_dir() and (p / "PSP").is_dir():
+            return p / "PSP" / "GAME" / "LuminousRabbit", True
+    except OSError:
+        pass
+
+    # Selected E:\PSP directly
+    if parts and parts[-1] == "psp":
+        return p / "GAME" / "LuminousRabbit", True
+
+    # Selected E:\PSP\GAME directly
+    if len(parts) >= 2 and parts[-2] == "psp" and parts[-1] == "game":
+        return p / "LuminousRabbit", True
+
+    # Selected E:\PSP\GAME\LuminousRabbit\data directly
+    if len(parts) >= 2 and parts[-1] == "data" and ("psp" in parts and "game" in parts):
+        return p.parent, True
+
+    # Already inside PSP/GAME/<folder>
+    if "/psp/game/" in low or low.endswith("/psp/game"):
+        if low.endswith("/psp/game"):
+            return p / "LuminousRabbit", True
+        return p, True
+
+    return p, False
+
+
 def is_removable_drive(path: Path) -> bool:
     s = str(path).replace("\\", "/").lower()
     if "/psp/game" in s or s.startswith("ms0:"):
@@ -357,10 +429,13 @@ def run_conversion(
     if tlg2png is None:
         raise RuntimeError("Could not find tlg2png decoder binary.")
 
+    out_dir, is_psp_layout = resolve_install_target(out_dir)
+    if is_psp_layout:
+        log(f"PSP Memory Stick target resolved -> {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
     data_out = out_dir / "data"
     data_out.mkdir(parents=True, exist_ok=True)
-    removable = is_removable_drive(out_dir)
+    removable = is_psp_layout or is_removable_drive(out_dir)
 
     def check_cancel() -> None:
         if cancel_flag is not None and cancel_flag.is_set():
@@ -480,25 +555,33 @@ def run_conversion(
     progress(0.95, "Copying Luminous Rabbit binaries...")
     base = app_dir()
     copied = []
-    for fname in ("EBOOT.PBP", "LuminousRabbit.exe", "LuminousRabbit"):
-        src = base / fname
-        if src.is_file() and src.resolve() != (out_dir / fname).resolve():
-            shutil.copy2(src, out_dir / fname)
-            copied.append(fname)
-    # Copy Windows SDL2 runtime DLLs alongside LuminousRabbit.exe if present
-    if os.name == "nt":
-        for dll in base.glob("*.dll"):
-            dst = out_dir / dll.name
-            if dll.resolve() != dst.resolve():
-                shutil.copy2(dll, dst)
-        # Also copy from pc_bin/ subdirectory if bundle separates them
-        pc_bin = base / "pc_bin"
-        if pc_bin.is_dir():
-            for item in pc_bin.iterdir():
-                if item.is_file():
-                    shutil.copy2(item, out_dir / item.name)
-                    if item.name == "LuminousRabbit.exe":
-                        copied.append(item.name)
+    # Always copy EBOOT.PBP; only copy Windows PC binaries/DLLs for local PC installs
+    # so PSP Memory Sticks stay spotless.
+    eboot_src = base / "EBOOT.PBP"
+    if eboot_src.is_file() and eboot_src.resolve() != (out_dir / "EBOOT.PBP").resolve():
+        shutil.copy2(eboot_src, out_dir / "EBOOT.PBP")
+        copied.append("EBOOT.PBP")
+
+    if not is_psp_layout:
+        for fname in ("LuminousRabbit.exe", "LuminousRabbit"):
+            src = base / fname
+            if src.is_file() and src.resolve() != (out_dir / fname).resolve():
+                shutil.copy2(src, out_dir / fname)
+                copied.append(fname)
+        # Copy Windows SDL2 runtime DLLs alongside LuminousRabbit.exe if present
+        if os.name == "nt":
+            for dll in base.glob("*.dll"):
+                dst = out_dir / dll.name
+                if dll.resolve() != dst.resolve():
+                    shutil.copy2(dll, dst)
+            # Also copy from pc_bin/ subdirectory if bundle separates them
+            pc_bin = base / "pc_bin"
+            if pc_bin.is_dir():
+                for item in pc_bin.iterdir():
+                    if item.is_file():
+                        shutil.copy2(item, out_dir / item.name)
+                        if item.name == "LuminousRabbit.exe":
+                            copied.append(item.name)
 
     if copied:
         log("Copied runtime file(s): " + ", ".join(dict.fromkeys(copied)))
@@ -714,10 +797,28 @@ def launch_gui() -> int:
         if d:
             game_var.set(d)
 
+    def detect_psp_click(silent: bool = False) -> None:
+        roots = detect_psp_roots()
+        if roots:
+            target = roots[0] / "PSP" / "GAME" / "LuminousRabbit"
+            out_var.set(str(target))
+            if not silent:
+                append_log(f"PSP detected at {roots[0]} -> installing to {target}")
+        elif not silent:
+            messagebox.showinfo(
+                "Detect PSP",
+                "No PSP Memory Stick found.\n\n"
+                "Connect your PSP in USB Mode (or insert its microSD card), make sure it has a PSP/ folder, "
+                "and click 'Detect PSP' again — or pick any folder manually.",
+            )
+
     def pick_out() -> None:
-        d = filedialog.askdirectory(title="Select Output Folder (e.g. E:\\PSP\\GAME\\LuminousRabbit)")
+        d = filedialog.askdirectory(title="Select PSP Drive OR Output Folder")
         if d:
-            out_var.set(d)
+            resolved, is_psp = resolve_install_target(Path(d))
+            out_var.set(str(resolved))
+            if is_psp and str(resolved) != str(Path(d)):
+                append_log(f"Auto-routed PSP folder -> {resolved}")
 
     pad = {"padx": 18}
 
@@ -736,21 +837,26 @@ def launch_gui() -> int:
         if not raw:
             out_check_var.set("")
             return
-        if is_removable_drive(Path(raw)):
-            out_check_var.set("USB/PSP detected: converts fast on PC first, then copies sequentially (tip: PC folder + SD reader is fastest for 17k voices)")
+        resolved, is_psp = resolve_install_target(Path(raw))
+        if is_psp:
+            out_check_var.set(f"PSP target -> {resolved}  (EBOOT.PBP + data/ · converts on PC first!)")
+            lbl_out_hint.configure(fg=MINT)
+        elif is_removable_drive(Path(raw)):
+            out_check_var.set("USB drive detected: converts fast on PC first, then copies sequentially")
             lbl_out_hint.configure(fg="#B06B1C")
         else:
-            out_check_var.set("Local folder (fastest!) — copy EBOOT.PBP + data/ to ms0:/PSP/GAME/LuminousRabbit/ afterwards")
+            out_check_var.set("Local PC folder (fastest!) — click 'Detect PSP' when your PSP is plugged in")
             lbl_out_hint.configure(fg=MINT)
 
     out_var.trace_add("write", update_out_status)
 
-    tk.Label(card, text="2. Output Folder (ready for PSP / PPSSPP / PC)", font=("Segoe UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", pady=(4, 3), **pad)
+    tk.Label(card, text="2. Output Folder (auto-routes PSP drives into PSP\\GAME\\LuminousRabbit)", font=("Segoe UI", 10, "bold"), fg=TEXT, bg=CARD).pack(anchor="w", pady=(4, 3), **pad)
     row2 = tk.Frame(card, bg=CARD)
     row2.pack(fill="x", **pad)
     tk.Entry(row2, textvariable=out_var, font=("Segoe UI", 9), fg=TEXT, bg="#F6F9FF", relief="solid", bd=1).pack(side="left", fill="x", expand=True, ipady=4)
-    tk.Button(row2, text="Browse...", command=pick_out, bg="#DCE8FA", fg=TEXT, relief="flat", padx=12, pady=4, cursor="hand2").pack(side="left", padx=(8, 0))
-    lbl_out_hint = tk.Label(card, textvariable=out_check_var, font=("Segoe UI", 7), fg=MUTED, bg=CARD)
+    tk.Button(row2, text="Detect PSP", command=lambda: detect_psp_click(False), bg=MINT, fg="#FFFFFF", font=("Segoe UI", 9, "bold"), relief="flat", padx=10, pady=4, cursor="hand2").pack(side="left", padx=(8, 0))
+    tk.Button(row2, text="Browse...", command=pick_out, bg="#DCE8FA", fg=TEXT, relief="flat", padx=12, pady=4, cursor="hand2").pack(side="left", padx=(6, 0))
+    lbl_out_hint = tk.Label(card, textvariable=out_check_var, font=("Segoe UI", 8), fg=MUTED, bg=CARD)
     lbl_out_hint.pack(anchor="w", pady=(2, 2), **pad)
     update_out_status()
 
@@ -870,7 +976,8 @@ def launch_gui() -> int:
 
     tk.Label(root, text="No game files are included or uploaded  ·  Luminous Rabbit is open-source (MIT)", font=("Segoe UI", 8), fg=MUTED, bg=BG).pack(pady=(0, 8))
 
-    root.after(800, lambda: run_update_check(silent=True))
+    root.after(400, lambda: detect_psp_click(silent=True))
+    root.after(900, lambda: run_update_check(silent=True))
     root.mainloop()
     return 0
 
