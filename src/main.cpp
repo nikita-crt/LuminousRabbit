@@ -39,7 +39,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.7.0";
+constexpr const char *kVersion = "1.8.0";
 
 void make_dir_simple(const std::string &path) {
 #ifdef _WIN32
@@ -1368,6 +1368,30 @@ int main(int argc, char **argv) {
                         vn.stop_audio();
                         music_state.play_start_ms = 0;
                     }
+                    if (n > 0 && (pressed & kBtnStart)) {
+                        const lr::MuseumEntry &entry = *items[static_cast<std::size_t>(music_state.sel)];
+                        // Show immediate status feedback while streaming .ogg -> PSP-XMB-native .wav.
+                        lr::render_music_player_2000s(renderer, museum, vn, music_state, elapsed,
+                                                      theme_id == lr::ThemeId::SoraSky8Bit,
+                                                      "Saving WAV to Music...");
+                        SDL_RenderPresent(renderer);
+#ifdef __PSP__
+                        make_dir_simple("ms0:/MUSIC");
+                        make_dir_simple("ms0:/MUSIC/LuminousRabbit");
+                        const std::string out_wav = "ms0:/MUSIC/LuminousRabbit/" + entry.name + ".wav";
+                        const bool ok = lr::export_ogg_to_wav(entry.path, out_wav);
+                        gallery_toast = ok ? ("Saved " + entry.name + ".wav to PSP Music!")
+                                           : ("Failed to save " + entry.name);
+#else
+                        make_dir_simple(collection_dir);
+                        make_dir_simple(collection_dir + "/music");
+                        const std::string out_wav = collection_dir + "/music/" + entry.name + ".wav";
+                        const bool ok = lr::export_ogg_to_wav(entry.path, out_wav);
+                        gallery_toast = ok ? ("Saved collection/music/" + entry.name + ".wav!")
+                                           : ("Failed to save " + entry.name);
+#endif
+                        gallery_toast_until = elapsed + 2.8f;
+                    }
                 } else if (museum_sel == kRoomGallery || museum_sel == kRoomCollection) {
                     if (museum_sel == kRoomGallery && (pressed & kBtnSquare)) {
                         const int next_c = (static_cast<int>(gallery_cat) + 1) % static_cast<int>(GalleryCat::Count);
@@ -1671,8 +1695,9 @@ int main(int argc, char **argv) {
         }
 
         if (screen == Screen::Room && museum_sel == kRoomMusic) {
+            const std::string mtoast = (elapsed < gallery_toast_until) ? gallery_toast : std::string();
             lr::render_music_player_2000s(renderer, museum, vn, music_state, elapsed,
-                                          theme_id == lr::ThemeId::SoraSky8Bit);
+                                          theme_id == lr::ThemeId::SoraSky8Bit, mtoast);
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
@@ -1684,7 +1709,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.7.0",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.8.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill

@@ -3,6 +3,7 @@
 #include "soft_ui.hpp"
 
 #include <SDL2/SDL_mixer.h>
+#include <vorbis/vorbisfile.h>
 
 #include <algorithm>
 #include <atomic>
@@ -468,8 +469,86 @@ void audio_spectrum_feed_pcm(const std::int16_t *samples, int frame_count, int c
     g_spectrum_feed_count.fetch_add(1, std::memory_order_relaxed);
 }
 
+static void write_u16_le(std::uint8_t *p, std::uint16_t v) {
+    p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+}
+
+static void write_u32_le(std::uint8_t *p, std::uint32_t v) {
+    p[0] = static_cast<std::uint8_t>(v & 0xFFu);
+    p[1] = static_cast<std::uint8_t>((v >> 8) & 0xFFu);
+    p[2] = static_cast<std::uint8_t>((v >> 16) & 0xFFu);
+    p[3] = static_cast<std::uint8_t>((v >> 24) & 0xFFu);
+}
+
+bool export_ogg_to_wav(const std::string &src_ogg, const std::string &dst_wav) {
+    OggVorbis_File vf{};
+    if (ov_fopen(src_ogg.c_str(), &vf) != 0) return false;
+    vorbis_info *vi = ov_info(&vf, -1);
+    if (vi == nullptr || vi->rate <= 0 || vi->channels <= 0) {
+        ov_clear(&vf);
+        return false;
+    }
+    const std::uint16_t channels = static_cast<std::uint16_t>(std::min(2, vi->channels));
+    const std::uint32_t sample_rate = static_cast<std::uint32_t>(vi->rate);
+    const std::uint16_t bits = 16;
+    const std::uint16_t block_align = static_cast<std::uint16_t>(channels * (bits / 8));
+    const std::uint32_t byte_rate = sample_rate * block_align;
+
+    std::FILE *out = std::fopen(dst_wav.c_str(), "wb");
+    if (out == nullptr) {
+        ov_clear(&vf);
+        return false;
+    }
+
+    // Reserve 44-byte RIFF/WAVE header (filled with exact byte counts at EOF).
+    std::uint8_t hdr[44]{};
+    std::fwrite(hdr, 1, sizeof hdr, out);
+
+    char buf[8192];
+    int section = 0;
+    std::uint64_t data_bytes = 0;
+    bool write_ok = true;
+    while (write_ok) {
+        const long got = ov_read(&vf, buf, static_cast<int>(sizeof buf), 0, 2, 1, &section);
+        if (got == 0) break;
+        if (got < 0) continue;  // skip recoverable stream hole
+        if (std::fwrite(buf, 1, static_cast<std::size_t>(got), out) != static_cast<std::size_t>(got)) {
+            write_ok = false;
+            break;
+        }
+        data_bytes += static_cast<std::uint64_t>(got);
+    }
+    ov_clear(&vf);
+
+    if (!write_ok || data_bytes == 0 || data_bytes > 0xFFFFFF00ull) {
+        std::fclose(out);
+        std::remove(dst_wav.c_str());
+        return false;
+    }
+
+    const std::uint32_t dsize = static_cast<std::uint32_t>(data_bytes);
+    std::memcpy(hdr + 0, "RIFF", 4);
+    write_u32_le(hdr + 4, 36u + dsize);
+    std::memcpy(hdr + 8, "WAVEfmt ", 8);
+    write_u32_le(hdr + 16, 16u);
+    write_u16_le(hdr + 20, 1u);  // Linear PCM
+    write_u16_le(hdr + 22, channels);
+    write_u32_le(hdr + 24, sample_rate);
+    write_u32_le(hdr + 28, byte_rate);
+    write_u16_le(hdr + 32, block_align);
+    write_u16_le(hdr + 34, bits);
+    std::memcpy(hdr + 36, "data", 4);
+    write_u32_le(hdr + 40, dsize);
+
+    std::fseek(out, 0, SEEK_SET);
+    std::fwrite(hdr, 1, sizeof hdr, out);
+    std::fclose(out);
+    return true;
+}
+
 void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEngine &vn, MusicPlayerState &state,
-                               float elapsed, bool sora_sky) {
+                               float elapsed, bool sora_sky, const std::string &toast_msg) {
     SoftText &st = soft_text();
     const bool is_playing = vn.is_audio_playing();
     const std::string playing_name = is_playing ? vn.playing_label() : std::string();
@@ -560,16 +639,24 @@ void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEn
     // Right: Frosted ivory-glass Playlist
     draw_playlist(r, 270, 52, 192, 188, items, state, playing_name, museum, elapsed);
 
+    if (!toast_msg.empty()) {
+        const int tw = std::max(132, st.measure_width(toast_msg, 10, FontKind::Body) + 24);
+        ui_fill_round_rect(r, (kScreenW - tw) / 2, 14, tw, 22, 11, {34, 138, 98, 240});
+        ui_stroke_round_rect(r, (kScreenW - tw) / 2, 14, tw, 22, 11, {198, 252, 228, 225});
+        st.draw_center(kScreenW / 2, 18, toast_msg, {255, 255, 255, 255}, 10, FontKind::Body);
+    }
+
     // Bottom translucent forest-glass footer bar
     ui_fill(r, 0, kScreenH - 22, kScreenW, 22, {20, 48, 42, 228});
     ui_fill(r, 0, kScreenH - 22, kScreenW, 1, {136, 206, 164, 175});
     ui_draw_prompt_bar_center(r, kScreenW / 2, kScreenH - 11, {
-        {ButtonIcon::Cross, "Play/Pause"},
+        {ButtonIcon::Cross, "Play"},
         {ButtonIcon::Square, "Stop"},
         {ButtonIcon::Triangle, "Filter"},
+        {ButtonIcon::Start, "Save WAV"},
         {ButtonIcon::LR, "Room"},
         {ButtonIcon::Circle, "Back"},
-    }, {244, 252, 248, 255}, 10, 10);
+    }, {244, 252, 248, 255}, 9, 8);
 }
 
 }  // namespace lr

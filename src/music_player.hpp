@@ -39,7 +39,10 @@ struct MusicPlayerState {
     [[nodiscard]] std::vector<const MuseumEntry *> filtered_items(const Museum &museum) const;
 };
 
+// Streams an .ogg track directly to a PSP-XMB-compatible PCM 16-bit .wav file (zero extra deps).
+bool export_ogg_to_wav(const std::string &src_ogg, const std::string &dst_wav);
+
 void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEngine &vn, MusicPlayerState &state,
-                               float elapsed, bool sora_sky = false);
+                               float elapsed, bool sora_sky = false, const std::string &toast_msg = std::string());
 
 }  // namespace lr
