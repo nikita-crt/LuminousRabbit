@@ -54,4 +54,12 @@
   - Añadido selector `Appearance: < ... >` en `Settings` con tarjeta de vista previa (`NIGHT` / `8-BIT`) y guardado automático en `data/ui.cfg` (también recuerda reloj `333/222 MHz` y animación de fondo).
   - El reproductor **Summer Piano Player** adapta su cielo a las bandas 8-bit cuando `Sora Sky 8-Bit` está activo.
   - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (0 warnings) y capturas de las 5 pantallas (`Settings`, `Home`, `Museum`, `Music & SFX`, `Stats`).
-- Siguiente paso: transiciones suaves, menú de elecciones (`@if`), historial/backlog de diálogo y reemplazar el logo provisional cuando llegue el dibujo a mano.
+- **Motor VN completo (`v0.4.0`, 2026-12-21)**:
+  - `tools/kag_compile.py`: recompilados los 306 escenarios (`96,216` ops, `3.82 MB`) añadiendo `OP_ADD_SELECT` (`8`), `OP_START_SELECT` (`4`), `OP_ON_FLAG` (`5`), `OP_ON_GLOBAL_FLAG` (`11`), `OP_IF` (`24`), `OP_JUMP` (`5`) y `OP_FLASH` (`103`), además de `@Change` en minúsculas para evitar fallos por mayúsculas (`00_Z013` → `00_z013`).
+  - `src/vn_engine.hpp` / `src/vn_engine.cpp` + `src/main.cpp`:
+    - **Transiciones suaves**: fundido cruzado en cambios de fondo/CG (`0.38s`), fundido en `@BlackOut`, entrada suave de sprites (`0.24s`) y destellos `@Flash` con decaimiento suave.
+    - **Bifurcaciones y elecciones reales**: evalúa `IsRecollect()`, `ChkFlagOn(N)`, `ChkGlobalFlagOn(N)` y `ChkSelect(N)`; menú interactivo de opciones (adaptado al tema `Night Rabbit` / `Sora Sky 8-Bit`); guardado persistente de banderas en `save.dat` y `global.dat`.
+    - **Historial de diálogo (Backlog)**: hasta 40 líneas, se abre/cierra con **`Cuadrado`** (`S` en PC) y se desplaza con `Arriba`/`Abajo`.
+    - **Prólogo real**: juego nuevo arranca en `00_z000` (activa bandera `151` y global `1`).
+  - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (`-Wall -Wextra`, 0 warnings), `PPSSPPHeadless` limpio y test de VM (`00_z000` → `00_z005`: bandera `151` activa, menú de elección alcanzado en el paso 99, rama 2 ejecutada, backlog lleno en 40 líneas).
+- Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y probar en PSP real / preparar release.

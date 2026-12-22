@@ -29,7 +29,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.3.0";
+constexpr const char *kVersion = "0.4.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -504,14 +504,32 @@ int main(int, char **) {
                 }
             }
         } else if (screen == Screen::Playing) {
-            if (pressed & kBtnAccept) vn.advance();
-            if (pressed & kBtnTriangle) vn.toggle_ui();
-            if (pressed & kBtnL) vn.step_scenario(-1);
-            if (pressed & kBtnR) vn.step_scenario(1);
-            if (pressed & kBtnBack) {
-                vn.save_progress();
-                vn.stop_audio();
-                screen = Screen::Main;
+            vn.set_light_theme(g_theme->light_ui);
+            if (vn.backlog_open()) {
+                if (pressed & kBtnUp) vn.scroll_backlog(1);
+                if (pressed & kBtnDown) vn.scroll_backlog(-1);
+                if (pressed & (kBtnSquare | kBtnBack | kBtnAccept)) vn.toggle_backlog();
+            } else if (vn.choosing()) {
+                if (pressed & kBtnUp) vn.move_choice(-1);
+                if (pressed & kBtnDown) vn.move_choice(1);
+                if (pressed & kBtnAccept) vn.advance();
+                if (pressed & kBtnSquare) vn.toggle_backlog();
+                if (pressed & kBtnBack) {
+                    vn.save_progress();
+                    vn.stop_audio();
+                    screen = Screen::Main;
+                }
+            } else {
+                if (pressed & kBtnAccept) vn.advance();
+                if (pressed & kBtnTriangle) vn.toggle_ui();
+                if (pressed & kBtnSquare) vn.toggle_backlog();
+                if (pressed & kBtnL) vn.step_scenario(-1);
+                if (pressed & kBtnR) vn.step_scenario(1);
+                if (pressed & kBtnBack) {
+                    vn.save_progress();
+                    vn.stop_audio();
+                    screen = Screen::Main;
+                }
             }
         } else if (screen == Screen::Museum) {
             const int col = museum_sel % 2;
@@ -657,7 +675,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(renderer, 22, 18, "Luminous Rabbit", 2);
-            draw_subtitle(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.3.0)",
+            draw_subtitle(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.4.0)",
                           t.light_ui ? Color{240, 246, 255, 255} : t.muted);
 
             fill_rect(renderer, 22, 54, 232, 16, t.warn_bg);

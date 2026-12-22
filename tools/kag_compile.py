@@ -22,21 +22,28 @@ import struct
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-OP_TEXT = 1       # args: [speaker, voice, line]
-OP_HITRET = 2     # args: [id]
-OP_CG = 3         # args: [file]
-OP_CHAR = 4       # args: [file, x, y, order]
-OP_CLEAR_CHAR = 5 # args: [id]
-OP_UPDATE = 6     # args: [time, rule]
-OP_BGM = 7        # args: [file, fade]
-OP_STOP_BGM = 8   # args: [fade]
-OP_SE = 9         # args: [file, fade]
-OP_STOP_SE = 10   # args: []
-OP_BLACKOUT = 11  # args: [time]
-OP_CHANGE = 12    # args: [target]
-OP_WAIT = 13      # args: [time]
-OP_EYECATCH = 14  # args: [type]
-OP_HIDE = 15      # args: []
+OP_TEXT = 1          # args: [speaker, voice, line]
+OP_HITRET = 2        # args: [id]
+OP_CG = 3            # args: [file]
+OP_CHAR = 4          # args: [file, x, y, order]
+OP_CLEAR_CHAR = 5    # args: [id]
+OP_UPDATE = 6        # args: [time, rule]
+OP_BGM = 7           # args: [file, fade]
+OP_STOP_BGM = 8      # args: [fade]
+OP_SE = 9            # args: [file, fade]
+OP_STOP_SE = 10      # args: []
+OP_BLACKOUT = 11     # args: [time]
+OP_CHANGE = 12       # args: [target]
+OP_WAIT = 13         # args: [time]
+OP_EYECATCH = 14     # args: [type]
+OP_HIDE = 15         # args: []
+OP_ADD_SELECT = 16   # args: [text, hint]
+OP_START_SELECT = 17 # args: []
+OP_ON_FLAG = 18      # args: [id]
+OP_ON_GLOBAL_FLAG = 19 # args: [id]
+OP_IF = 20           # args: [expr, false_target_pc]
+OP_JUMP = 21         # args: [target_pc]
+OP_FLASH = 22        # args: [color, time]
 
 ATTR_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s]+))')
 
@@ -79,6 +86,8 @@ def compile_script(text: str) -> Tuple[List[Tuple[int, List[int]]], StringTable]
     cur_speaker = ""
     cur_voice = ""
     buf: List[str] = []
+    # Stack of open @if blocks: each entry is [pending_if_pc, [end_jump_pcs...]]
+    if_stack: List[List] = []
 
     def flush_text() -> None:
         nonlocal cur_speaker, cur_voice, buf
@@ -88,6 +97,11 @@ def compile_script(text: str) -> Tuple[List[Tuple[int, List[int]]], StringTable]
         if line:
             ops.append((OP_TEXT, [strings.add(cur_speaker), strings.add(cur_voice), strings.add(line)]))
         buf.clear()
+
+    def patch_arg(op_idx: int, arg_idx: int, target_pc: int) -> None:
+        opcode, args = ops[op_idx]
+        args[arg_idx] = strings.add(str(target_pc))
+        ops[op_idx] = (opcode, args)
 
     for raw_line in text.splitlines():
         s = raw_line.strip()
@@ -131,13 +145,62 @@ def compile_script(text: str) -> Tuple[List[Tuple[int, List[int]]], StringTable]
             elif low == "blackout":
                 ops.append((OP_BLACKOUT, [strings.add(attrs.get("time", "0"))]))
             elif low == "change":
-                ops.append((OP_CHANGE, [strings.add(attrs.get("target", ""))]))
+                ops.append((OP_CHANGE, [strings.add(attrs.get("target", "").lower())]))
             elif low == "wait":
                 ops.append((OP_WAIT, [strings.add(attrs.get("time", "0"))]))
             elif low == "eyecatch":
                 ops.append((OP_EYECATCH, [strings.add(attrs.get("type", ""))]))
             elif low == "hide":
                 ops.append((OP_HIDE, []))
+            elif low == "flash":
+                ops.append((OP_FLASH, [strings.add(attrs.get("color", "white")), strings.add(attrs.get("time", "300"))]))
+            elif low == "addselect":
+                flush_text()
+                choice_text = attrs.get("text", "").replace("\u3000", " ").strip()
+                choice_hint = attrs.get("hint", "").strip()
+                ops.append((OP_ADD_SELECT, [strings.add(choice_text), strings.add(choice_hint)]))
+            elif low == "startselect":
+                flush_text()
+                ops.append((OP_START_SELECT, []))
+            elif low == "onflag":
+                ops.append((OP_ON_FLAG, [strings.add(attrs.get("id", "0"))]))
+            elif low == "onglobalflag":
+                ops.append((OP_ON_GLOBAL_FLAG, [strings.add(attrs.get("id", "0"))]))
+            elif low == "if":
+                flush_text()
+                idx = len(ops)
+                ops.append((OP_IF, [strings.add(attrs.get("exp", "")), strings.add("0")]))
+                if_stack.append([idx, []])
+            elif low == "elsif":
+                flush_text()
+                if if_stack:
+                    end_jmp = len(ops)
+                    ops.append((OP_JUMP, [strings.add("0")]))
+                    frame = if_stack[-1]
+                    frame[1].append(end_jmp)
+                    if frame[0] is not None:
+                        patch_arg(frame[0], 1, len(ops))
+                    new_if = len(ops)
+                    ops.append((OP_IF, [strings.add(attrs.get("exp", "")), strings.add("0")]))
+                    frame[0] = new_if
+            elif low == "else":
+                flush_text()
+                if if_stack:
+                    end_jmp = len(ops)
+                    ops.append((OP_JUMP, [strings.add("0")]))
+                    frame = if_stack[-1]
+                    frame[1].append(end_jmp)
+                    if frame[0] is not None:
+                        patch_arg(frame[0], 1, len(ops))
+                        frame[0] = None
+            elif low == "endif":
+                flush_text()
+                if if_stack:
+                    frame = if_stack.pop()
+                    if frame[0] is not None:
+                        patch_arg(frame[0], 1, len(ops))
+                    for jmp_pc in frame[1]:
+                        patch_arg(jmp_pc, 0, len(ops))
         else:
             # Strip inline KAG bracket commands like [r] or [np] for clean text lines.
             cleaned = re.sub(r"\[[^\]]*\]", "", s).strip()
@@ -145,6 +208,12 @@ def compile_script(text: str) -> Tuple[List[Tuple[int, List[int]]], StringTable]
                 buf.append(cleaned)
 
     flush_text()
+    while if_stack:
+        frame = if_stack.pop()
+        if frame[0] is not None:
+            patch_arg(frame[0], 1, len(ops))
+        for jmp_pc in frame[1]:
+            patch_arg(jmp_pc, 0, len(ops))
     return ops, strings
 
 

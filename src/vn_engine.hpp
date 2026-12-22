@@ -1,12 +1,14 @@
 #pragma once
 // Compact LRVN visual novel runtime for Luminous Rabbit (PSP 480x272 & host preview).
-// Loads compiled .lrvn scripts, resized PNG backgrounds/sprites, and Ogg Vorbis audio
-// strictly from the user's local data/ directory.
+// Supports smooth BG/CG crossfades, sprite fade-ins, @Flash overlays, @if/@elsif/@else
+// branching with flags, interactive @AddSelect/@StartSelect choices, and a dialogue backlog.
+// Loads assets strictly from the user's local data/ directory.
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_mixer.h>
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,6 +27,17 @@ struct CharSlot {
     int w{};
     int h{};
     int order{};
+    float fade_start{-1.f};
+};
+
+struct ChoiceItem {
+    std::string text;
+    std::string hint;
+};
+
+struct BacklogEntry {
+    std::string speaker;
+    std::string line;
 };
 
 struct SaveState {
@@ -43,6 +56,12 @@ public:
     [[nodiscard]] const std::string &current_scenario() const { return current_scenario_; }
     [[nodiscard]] bool audio_ready() const { return audio_ready_; }
 
+    [[nodiscard]] bool choosing() const { return choosing_; }
+    [[nodiscard]] bool backlog_open() const { return backlog_open_; }
+    [[nodiscard]] std::size_t backlog_size() const { return backlog_.size(); }
+    [[nodiscard]] bool light_theme() const { return light_theme_; }
+    void set_light_theme(bool light) { light_theme_ = light; }
+
     bool start(bool resume = true);
     bool load_scenario(const std::string &stem, std::size_t start_pc = 0);
     bool play_file_bgm(const std::string &full_path, const std::string &label);
@@ -53,6 +72,9 @@ public:
     [[nodiscard]] bool has_save_file() const;
 
     void advance();
+    void move_choice(int delta);
+    void toggle_backlog();
+    void scroll_backlog(int delta);
     void toggle_ui() { ui_hidden_ = !ui_hidden_; }
     void step_scenario(int delta);
     void render(float elapsed);
@@ -62,14 +84,24 @@ public:
 
 private:
     const std::string &str(std::uint32_t id) const;
+    std::string resolve_scenario_name(const std::string &name) const;
+    bool eval_condition(const std::string &expr) const;
+    void push_backlog(const std::string &speaker, const std::string &line);
     void run_until_pause();
-    void set_bg(const std::string &name);
-    void set_char(const std::string &name, int x, int y, int order);
+    void set_bg(const std::string &name, bool allow_fade = true);
+    void set_char(const std::string &name, int x, int y, int order, bool allow_fade = true);
     void clear_chars(const std::string &id);
+    void trigger_flash(const std::string &color_str, int duration_ms);
     void play_bgm(const std::string &name, int fade_ms);
     void stop_bgm(int fade_ms);
     void play_se(const std::string &name);
     void clear_char_textures();
+    void clear_prev_bg();
+    void save_global_flags() const;
+    void load_global_flags();
+
+    void render_choices(float elapsed) const;
+    void render_backlog() const;
 
     SDL_Renderer *renderer_{};
     std::string data_dir_;
@@ -85,11 +117,41 @@ private:
     bool blackout_{};
     bool ui_hidden_{};
     bool ended_{};
+    bool light_theme_{};
 
+    // Choice & branching state
+    std::vector<ChoiceItem> pending_choices_;
+    bool choosing_{};
+    int choice_sel_{};
+    int last_select_{};
+    std::set<int> flags_;
+    std::set<int> global_flags_;
+
+    // Backlog viewer state
+    std::vector<BacklogEntry> backlog_;
+    bool backlog_open_{};
+    int backlog_scroll_{};
+
+    // Current & transitioning background
     SDL_Texture *bg_texture_{};
     SDL_Color bg_solid_{0, 0, 0, 255};
     bool bg_is_solid_{true};
     std::string bg_name_;
+
+    SDL_Texture *prev_bg_texture_{};
+    SDL_Color prev_bg_solid_{0, 0, 0, 255};
+    bool prev_bg_is_solid_{true};
+    float bg_fade_start_{-1.f};
+    float bg_fade_dur_{0.38f};
+    bool bg_fade_active_{};
+
+    // Flash effect
+    SDL_Color flash_color_{255, 255, 255, 255};
+    float flash_start_{-1.f};
+    float flash_dur_{0.35f};
+    bool flash_active_{};
+
+    float last_elapsed_{};
     std::vector<CharSlot> chars_;
 
     bool audio_ready_{};
@@ -99,7 +161,7 @@ private:
     std::string playing_label_;
 };
 
-// Shared bitmap text helper (defined in main.cpp / vn_engine.cpp).
+// Shared bitmap text helper (defined in vn_engine.cpp).
 std::string to_ascii_safe(const std::string &utf8);
 std::vector<std::string> wrap_text(const std::string &text, std::size_t max_cols);
 
