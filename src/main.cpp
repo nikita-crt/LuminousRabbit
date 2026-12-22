@@ -39,7 +39,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.8.0";
+constexpr const char *kVersion = "1.8.1";
 
 void make_dir_simple(const std::string &path) {
 #ifdef _WIN32
@@ -1709,7 +1709,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.8.0",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.8.1",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill

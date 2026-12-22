@@ -22,6 +22,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.8.1"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -44,13 +45,38 @@ def _parse_version(tag: str) -> tuple[int, ...]:
     return tuple(nums) if nums else (0,)
 
 
+def _make_ssl_context() -> ssl.SSLContext:
+    """Build an SSLContext that works across Ubuntu, Arch/CachyOS, Fedora, openSUSE & PyInstaller."""
+    for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+        p = os.environ.get(env_var)
+        if p and Path(p).is_file():
+            return ssl.create_default_context(cafile=p)
+    try:
+        import certifi  # type: ignore
+
+        ca = certifi.where()
+        if ca and Path(ca).is_file():
+            return ssl.create_default_context(cafile=ca)
+    except Exception:
+        pass
+    for ca_path in (
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/ca-bundle.pem",
+        "/etc/ssl/cert.pem",
+    ):
+        if Path(ca_path).is_file():
+            return ssl.create_default_context(cafile=ca_path)
+    return ssl.create_default_context()
+
+
 def check_latest_release(timeout: float = 8.0) -> Optional[dict]:
-    """Return {'tag', 'zip_url', 'eboot_url', 'html_url', 'is_newer'} or None if offline."""
+    """Return {'tag', 'zip_url', 'eboot_url', 'appimage_url', 'html_url', 'is_newer'} or None if offline."""
     req = urllib.request.Request(
         RELEASES_API_URL,
         headers={"Accept": "application/vnd.github+json", "User-Agent": f"LuminousRabbitSetup/{APP_VERSION}"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_make_ssl_context()) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     tag = str(data.get("tag_name", "")).strip()
     if not tag:
@@ -79,7 +105,7 @@ def check_latest_release(timeout: float = 8.0) -> Optional[dict]:
 
 def download_file(url: str, dest: Path, progress: Callable[[float, str], None], label: str) -> None:
     req = urllib.request.Request(url, headers={"User-Agent": f"LuminousRabbitSetup/{APP_VERSION}"})
-    with urllib.request.urlopen(req, timeout=30) as resp, dest.open("wb") as out:
+    with urllib.request.urlopen(req, timeout=30, context=_make_ssl_context()) as resp, dest.open("wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         got = 0
         last_ui = time.monotonic()

@@ -94,6 +94,7 @@ PY="${PYTHON:-python3}"
   --distpath "$SETUP_STAGE/dist" \
   --workpath "$SETUP_STAGE/build" \
   --specpath "$SETUP_STAGE" \
+  --collect-data certifi \
   --add-data "$ROOT/tools/xp3_extract.py:." \
   --add-data "$ROOT/tools/kag_compile.py:." \
   --add-data "$ROOT/tools/build_psp_data.py:." \
@@ -122,6 +123,14 @@ case "${1:-}" in
     ;;
   *)
     export LUMINOUS_RABBIT_APP_DIR="$HERE/usr/bin"
+    if [ -z "${SSL_CERT_FILE:-}" ]; then
+      for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+        if [ -f "$ca" ]; then
+          export SSL_CERT_FILE="$ca"
+          break
+        fi
+      done
+    fi
     exec "$HERE/usr/lib/setup/LuminousRabbitSetup" "$@"
     ;;
 esac
