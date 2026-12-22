@@ -817,11 +817,12 @@ void VnEngine::run_until_pause() {
                 mark_line_read(current_scenario_, pc_, line_);
                 push_backlog(speaker_, voice_, line_, current_scenario_, pc_);
                 capture_rollback();
-                if (!voice_.empty()) play_voice(voice_);
                 if (skip_mode_ && textbox_prefs_.skip_read_only && !cur_line_was_read_) {
                     skip_mode_ = false;
                     show_toast("Unread line — skip paused");
                 }
+                if (!voice_.empty()) play_voice(voice_);
+                else if (audio_ready_) Mix_HaltChannel(kChVoice);
                 line_start_elapsed_ = last_elapsed_;
                 line_done_elapsed_ = -1.f;
                 line_fully_shown_ = skip_mode_ || (text_speed_cps(textbox_prefs_.text_speed) <= 0.f);
