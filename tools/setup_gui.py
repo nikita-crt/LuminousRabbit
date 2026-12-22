@@ -33,7 +33,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -332,6 +332,255 @@ def resolve_install_target(raw_path: Path) -> tuple[Path, bool]:
         return p, True
 
     return p, False
+
+
+def _read_lrpk_count(pak_path: Path) -> Optional[int]:
+    """Read entry count from an LRPK v1 header without loading the index."""
+    import struct
+
+    try:
+        with pak_path.open("rb") as fp:
+            hdr = fp.read(24)
+        if len(hdr) != 24 or hdr[:4] != b"LRPK":
+            return None
+        ver, count = struct.unpack_from("<II", hdr, 4)
+        return int(count) if ver == 1 else None
+    except OSError:
+        return None
+
+
+def _count_files(directory: Path, exts: tuple[str, ...]) -> int:
+    if not directory.is_dir():
+        return 0
+    try:
+        return sum(1 for p in directory.iterdir() if p.is_file() and p.suffix.lower() in exts)
+    except OSError:
+        return 0
+
+
+def _psp_root_for(target_dir: Path) -> Optional[Path]:
+    parts = [part.lower() for part in target_dir.parts]
+    if "psp" in parts:
+        idx = parts.index("psp")
+        return Path(*target_dir.parts[:idx]) if idx > 0 else Path(target_dir.anchor or "/")
+    try:
+        if (target_dir / "PSP").is_dir():
+            return target_dir
+    except OSError:
+        pass
+    return None
+
+
+def diagnose_install(raw_out_dir: Path) -> dict:
+    """Inspect a PSP (or PC) Luminous Rabbit folder and collect findings + auto-fixes.
+
+    Returns {'target': Path, 'is_psp': bool, 'items': list[dict], 'auto_fix_count': int, 'needs_convert': bool}.
+    Each item: {'status': 'ok'|'fixable'|'warn'|'missing', 'title': str, 'detail': str, 'fix': str|None, 'src': Path|None}.
+    """
+    target, is_psp = resolve_install_target(raw_out_dir)
+    psp_root = _psp_root_for(target) if is_psp else None
+    data_dir = target / "data"
+    items: list[dict] = []
+    needs_convert = False
+
+    def add(status: str, title: str, detail: str, fix: Optional[str] = None, src: Optional[Path] = None) -> None:
+        items.append({"status": status, "title": title, "detail": detail, "fix": fix, "src": src})
+
+    # 1. Check misplaced data/ folder (e.g. E:\data\ instead of E:\PSP\GAME\LuminousRabbit\data\)
+    misplaced_data: Optional[Path] = None
+    if is_psp and psp_root is not None and not (data_dir / "scripts" / "order.txt").is_file():
+        for cand in (psp_root / "data", psp_root / "PSP" / "data", psp_root / "PSP" / "GAME" / "data"):
+            try:
+                if cand.is_dir() and cand.resolve() != data_dir.resolve():
+                    if (cand / "scripts" / "order.txt").is_file() or (cand / "bg").is_dir() or (cand / "voice.pak").is_file() or (cand / "voice").is_dir():
+                        misplaced_data = cand
+                        break
+            except OSError:
+                pass
+    if misplaced_data is not None:
+        add("fixable", "Misplaced data/ folder", f"Found at {misplaced_data} — will move into {data_dir}", fix="move_data", src=misplaced_data)
+
+    # 2. Check EBOOT.PBP presence (or misplaced at PSP root / PSP\ / PSP\GAME\)
+    eboot_path = target / "EBOOT.PBP"
+    if eboot_path.is_file() and eboot_path.stat().st_size > 1024:
+        add("ok", "EBOOT.PBP", f"Found ({eboot_path.stat().st_size / (1024 * 1024):.1f} MB)")
+    else:
+        misplaced_eboot: Optional[Path] = None
+        if is_psp and psp_root is not None:
+            for cand in (psp_root / "EBOOT.PBP", psp_root / "PSP" / "EBOOT.PBP", psp_root / "PSP" / "GAME" / "EBOOT.PBP"):
+                if cand.is_file():
+                    misplaced_eboot = cand
+                    break
+        if misplaced_eboot is not None:
+            add("fixable", "Misplaced EBOOT.PBP", f"Found at {misplaced_eboot} — will move into {target}", fix="move_eboot", src=misplaced_eboot)
+        elif (app_dir() / "EBOOT.PBP").is_file():
+            add("fixable", "EBOOT.PBP missing", "Will copy EBOOT.PBP from alongside Setup.exe", fix="copy_eboot", src=app_dir() / "EBOOT.PBP")
+        else:
+            add("missing", "EBOOT.PBP missing", "Download EBOOT.PBP from GitHub Releases or put it beside Setup.exe")
+
+    # 3. Check stray Windows PC files on PSP Memory Stick
+    if is_psp and target.is_dir():
+        stray = [p for p in target.iterdir() if p.is_file() and (p.name.lower() == "luminousrabbit.exe" or p.suffix.lower() == ".dll")]
+        if stray:
+            add("fixable", "PC files on PSP", f"Found {len(stray)} Windows file(s) (.exe/.dll) — safe to remove from PSP", fix="clean_pc_files")
+
+    # 4. Inspect data/ contents (either current data_dir or the misplaced one we'll move)
+    inspect_data = misplaced_data if misplaced_data is not None else data_dir
+    if not inspect_data.is_dir():
+        add("missing", "data/ folder", f"Not found at {data_dir} — click 'Convert & Prepare' to generate it.")
+        needs_convert = True
+    else:
+        scripts_n = _count_files(inspect_data / "scripts", (".lrvn",))
+        has_order = (inspect_data / "scripts" / "order.txt").is_file()
+        if has_order and scripts_n >= 100:
+            add("ok", "Story scripts", f"{scripts_n} compiled .lrvn scenarios")
+        else:
+            add("missing", "Story scripts", f"Found {scripts_n} scripts (expected ~306) — run 'Convert & Prepare'")
+            needs_convert = True
+
+        bg_n = _count_files(inspect_data / "bg", (".png", ".jpg", ".jpeg"))
+        if bg_n >= 50:
+            add("ok", "Backgrounds & CGs", f"{bg_n} images in data/bg/")
+        else:
+            add("missing", "Backgrounds & CGs", f"Found {bg_n} images (expected ~339) — run 'Convert & Prepare'")
+            needs_convert = True
+
+        char_n = _count_files(inspect_data / "char", (".png", ".jpg", ".jpeg"))
+        if char_n >= 50:
+            add("ok", "Character sprites", f"{char_n} sprites in data/char/")
+        else:
+            add("warn", "Character sprites", f"Found {char_n} sprites — run 'Convert & Prepare' if incomplete")
+            needs_convert = True
+
+        bgm_n = _count_files(inspect_data / "bgm", (".ogg",))
+        se_n = _count_files(inspect_data / "se", (".ogg",))
+        if bgm_n > 0 and se_n > 0:
+            add("ok", "BGM & SFX audio", f"{bgm_n} music tracks · {se_n} sound effects")
+        else:
+            add("missing", "BGM & SFX audio", f"Found {bgm_n} BGM / {se_n} SE — run 'Convert & Prepare'")
+            needs_convert = True
+
+        pak_path = inspect_data / "voice.pak"
+        loose_voice_dir = inspect_data / "voice"
+        if pak_path.is_file():
+            v_cnt = _read_lrpk_count(pak_path)
+            sz_mb = pak_path.stat().st_size / (1024 * 1024)
+            if v_cnt is not None and v_cnt > 0:
+                add("ok", "Voices (voice.pak)", f"{v_cnt:,} lines packed in 1 file ({sz_mb:.0f} MB)")
+            else:
+                add("warn", "Voices (voice.pak)", f"Corrupt/incomplete voice.pak ({sz_mb:.0f} MB) — re-run 'Convert & Prepare'")
+                needs_convert = True
+        elif loose_voice_dir.is_dir():
+            lv_n = _count_files(loose_voice_dir, (".ogg",))
+            if lv_n > 0:
+                add("fixable", "Legacy loose voices", f"{lv_n:,} loose .ogg files — can pack into 1 fast voice.pak!", fix="pack_voices", src=loose_voice_dir)
+            else:
+                add("warn", "Voices (optional)", "data/voice/ is empty")
+        else:
+            add("warn", "Voices (optional)", "No voice.pak found — game works fine without voices, or run 'Convert & Prepare'")
+
+        yosuga_meta = inspect_data / "movies" / "yosuga" / "meta.txt"
+        if yosuga_meta.is_file():
+            mov_n = _count_files(inspect_data / "movies" / "yosuga" / "frames", (".jpg",))
+            add("ok", "Opening movie", f"yosuga opening ready ({mov_n:,} frames)")
+        else:
+            add("warn", "Opening movie (optional)", "Not converted (optional — requires ffmpeg)")
+
+    auto_fix_count = sum(1 for it in items if it["status"] == "fixable")
+    return {
+        "target": target,
+        "is_psp": is_psp,
+        "items": items,
+        "auto_fix_count": auto_fix_count,
+        "needs_convert": needs_convert,
+    }
+
+
+def _merge_move_dir(src: Path, dst: Path) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in list(src.iterdir()):
+        target = dst / item.name
+        if item.is_dir():
+            if target.exists() and target.is_dir():
+                _merge_move_dir(item, target)
+                try:
+                    item.rmdir()
+                except OSError:
+                    pass
+            else:
+                shutil.move(str(item), str(target))
+        else:
+            if target.exists():
+                target.unlink()
+            shutil.move(str(item), str(target))
+    try:
+        src.rmdir()
+    except OSError:
+        pass
+
+
+def repair_install(
+    report: dict,
+    log: Callable[[str], None],
+    progress: Optional[Callable[[float, str], None]] = None,
+) -> list[str]:
+    """Apply all safe automatic repairs discovered by diagnose_install()."""
+    target: Path = report["target"]
+    target.mkdir(parents=True, exist_ok=True)
+    actions: list[str] = []
+
+    for it in report["items"]:
+        fix = it.get("fix")
+        src: Optional[Path] = it.get("src")
+        if fix == "move_data" and src is not None and src.is_dir():
+            dst = target / "data"
+            log(f"Moving {src} -> {dst}...")
+            if progress:
+                progress(0.2, "Moving misplaced data/ folder...")
+            if not dst.exists():
+                shutil.move(str(src), str(dst))
+            else:
+                _merge_move_dir(src, dst)
+            actions.append(f"Moved data/ into {dst}")
+        elif fix == "move_eboot" and src is not None and src.is_file():
+            dst = target / "EBOOT.PBP"
+            shutil.move(str(src), str(dst))
+            actions.append(f"Moved EBOOT.PBP into {target}")
+            log(f"Moved EBOOT.PBP -> {dst}")
+        elif fix == "copy_eboot" and src is not None and src.is_file():
+            dst = target / "EBOOT.PBP"
+            shutil.copy2(src, dst)
+            actions.append(f"Copied EBOOT.PBP into {target}")
+            log(f"Copied EBOOT.PBP -> {dst}")
+        elif fix == "clean_pc_files" and target.is_dir():
+            removed = 0
+            for p in list(target.iterdir()):
+                if p.is_file() and (p.name.lower() == "luminousrabbit.exe" or p.suffix.lower() == ".dll"):
+                    p.unlink()
+                    removed += 1
+            actions.append(f"Removed {removed} stray PC file(s) from PSP")
+            log(f"Cleaned {removed} PC file(s) from {target}")
+        elif fix == "pack_voices":
+            ensure_tools_on_path()
+            import pack_pak
+
+            voice_src = src if (src is not None and src.is_dir()) else (target / "data" / "voice")
+            if not voice_src.is_dir():
+                continue
+            pak_dst = target / "data" / "voice.pak"
+            log(f"Packing legacy loose voices into {pak_dst}...")
+            cnt, sz = pack_pak.pack_dir_to_pak(
+                voice_src,
+                pak_dst,
+                progress=lambda i, n: progress(0.3 + 0.65 * (i / max(1, n)), f"Packing voices ({i:,} / {n:,})...") if progress else None,
+            )
+            shutil.rmtree(voice_src, ignore_errors=True)
+            actions.append(f"Packed {cnt:,} voices ({sz / (1024 * 1024):.0f} MB) into voice.pak")
+            log(f"Packed {cnt:,} voices -> {pak_dst} (removed old loose voice/ folder)")
+
+    if progress:
+        progress(1.0, "Repair complete!")
+    return actions
 
 
 def is_removable_drive(path: Path) -> bool:
@@ -961,17 +1210,130 @@ def launch_gui() -> int:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def open_troubleshooter() -> None:
+        raw = out_var.get().strip()
+        if not raw:
+            messagebox.showwarning("Troubleshooter", "Select a PSP or output folder first.")
+            return
+        win = tk.Toplevel(root)
+        win.title("Luminous Rabbit — PSP Troubleshooter")
+        win.geometry("560x430")
+        win.resizable(False, False)
+        win.configure(bg=BG)
+        win.transient(root)
+
+        hdr = tk.Frame(win, bg=HEADER, height=56)
+        hdr.pack(fill="x")
+        hdr.pack_propagate(False)
+        tk.Label(hdr, text="PSP / Folder Troubleshooter", font=("Segoe UI", 14, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w", padx=18, pady=(8, 0))
+        lbl_target = tk.Label(hdr, text="", font=("Segoe UI", 8), fg="#E6F0FF", bg=HEADER)
+        lbl_target.pack(anchor="w", padx=18)
+
+        body = tk.Frame(win, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+
+        list_frame = tk.Frame(body, bg=CARD)
+        list_frame.pack(fill="both", expand=True, padx=12, pady=(10, 6))
+
+        tbar = ttk.Progressbar(body, style="Sora.Horizontal.TProgressbar", maximum=100.0, value=0.0)
+        tbar.pack(fill="x", padx=12, pady=(2, 2))
+        tstatus = tk.StringVar(value="Scanning...")
+        tk.Label(body, textvariable=tstatus, font=("Segoe UI", 8), fg=MUTED, bg=CARD).pack(anchor="w", padx=12)
+
+        tbtns = tk.Frame(body, bg=CARD)
+        tbtns.pack(fill="x", padx=12, pady=10)
+        state: dict = {"report": None, "fixing": False}
+
+        def render_report() -> None:
+            for w in list_frame.winfo_children():
+                w.destroy()
+            rep = diagnose_install(Path(out_var.get().strip()))
+            state["report"] = rep
+            out_var.set(str(rep["target"]))
+            lbl_target.configure(text=f"Target: {rep['target']}  ({'PSP layout' if rep['is_psp'] else 'PC folder'})")
+            color_map = {"ok": MINT, "fixable": "#2A68C8", "warn": "#B06B1C", "missing": WARN}
+            tag_map = {"ok": "  OK  ", "fixable": " FIX  ", "warn": " WARN ", "missing": " MISS "}
+            for it in rep["items"]:
+                row = tk.Frame(list_frame, bg="#F6F9FF", highlightbackground="#E0EAF8", highlightthickness=1)
+                row.pack(fill="x", pady=2)
+                c = color_map.get(it["status"], MUTED)
+                tk.Label(row, text=tag_map.get(it["status"], " INFO "), font=("Consolas", 8, "bold"), fg="#FFFFFF", bg=c, width=6).pack(side="left", fill="y")
+                info_col = tk.Frame(row, bg="#F6F9FF")
+                info_col.pack(side="left", fill="x", expand=True, padx=8, pady=3)
+                tk.Label(info_col, text=it["title"], font=("Segoe UI", 9, "bold"), fg=TEXT, bg="#F6F9FF", anchor="w").pack(fill="x")
+                tk.Label(info_col, text=it["detail"], font=("Segoe UI", 8), fg=MUTED, bg="#F6F9FF", anchor="w").pack(fill="x")
+
+            nfix = rep["auto_fix_count"]
+            if nfix > 0:
+                btn_fix.configure(state="normal", text=f"Auto-Fix ({nfix})", bg=MINT)
+                tstatus.set(f"Found {nfix} issue(s) that can be fixed automatically!")
+            elif rep["needs_convert"]:
+                btn_fix.configure(state="disabled", text="Auto-Fix (0)", bg="#B8C8E0")
+                tstatus.set("Some game assets are missing — click 'Convert & Prepare' in the main window.")
+            else:
+                btn_fix.configure(state="disabled", text="All Good!", bg=MINT)
+                tstatus.set("Everything looks great and ready to play!")
+
+        def run_fix() -> None:
+            rep = state.get("report")
+            if state["fixing"] or rep is None or rep["auto_fix_count"] == 0:
+                return
+            state["fixing"] = True
+            btn_fix.configure(state="disabled", text="Fixing...")
+            btn_rescan.configure(state="disabled")
+
+            def _tprog(frac: float, msg: str) -> None:
+                win.after(0, lambda: (tbar.configure(value=frac * 100.0), tstatus.set(msg)))
+
+            def worker() -> None:
+                try:
+                    done_actions = repair_install(rep, append_log, _tprog)
+                    win.after(0, lambda: (
+                        state.__setitem__("fixing", False),
+                        btn_rescan.configure(state="normal"),
+                        render_report(),
+                        messagebox.showinfo(
+                            "Auto-Fix Complete",
+                            "Fixed:\n• " + "\n• ".join(done_actions) if done_actions else "Nothing needed fixing.",
+                            parent=win,
+                        ),
+                    ))
+                except Exception as exc:
+                    win.after(0, lambda: (
+                        state.__setitem__("fixing", False),
+                        btn_rescan.configure(state="normal"),
+                        render_report(),
+                        messagebox.showerror("Auto-Fix Error", str(exc), parent=win),
+                    ))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        btn_fix = tk.Button(tbtns, text="Auto-Fix", command=run_fix, bg=MINT, fg="#FFFFFF", font=("Segoe UI", 9, "bold"), relief="flat", padx=14, pady=6, cursor="hand2")
+        btn_fix.pack(side="left")
+        btn_rescan = tk.Button(tbtns, text="Re-Scan", command=render_report, bg="#DCE8FA", fg=TEXT, font=("Segoe UI", 9), relief="flat", padx=12, pady=6, cursor="hand2")
+        btn_rescan.pack(side="left", padx=(8, 0))
+        tk.Button(tbtns, text="Close", command=win.destroy, bg="#DCE8FA", fg=TEXT, font=("Segoe UI", 9), relief="flat", padx=12, pady=6, cursor="hand2").pack(side="right")
+
+        render_report()
+
     btn_go = tk.Button(
         btn_row, text="Convert & Prepare", command=start_convert,
         bg=ACCENT, activebackground=ACCENT_DARK, fg="#FFFFFF", activeforeground="#FFFFFF",
-        font=("Segoe UI", 10, "bold"), relief="flat", padx=18, pady=7, cursor="hand2",
+        font=("Segoe UI", 10, "bold"), relief="flat", padx=16, pady=7, cursor="hand2",
     )
     btn_go.pack(side="left")
 
-    btn_open = tk.Button(btn_row, text="Open Folder", command=open_out, bg="#DCE8FA", fg=TEXT, font=("Segoe UI", 9), relief="flat", padx=12, pady=7, state="disabled", cursor="hand2")
+    btn_fix_main = tk.Button(
+        btn_row, text="Check & Fix", command=open_troubleshooter,
+        bg="#6A72C8", activebackground="#555CA8", fg="#FFFFFF", activeforeground="#FFFFFF",
+        font=("Segoe UI", 9, "bold"), relief="flat", padx=12, pady=7, cursor="hand2",
+    )
+    btn_fix_main.pack(side="left", padx=(8, 0))
+
+    btn_open = tk.Button(btn_row, text="Open Folder", command=open_out, bg="#DCE8FA", fg=TEXT, font=("Segoe UI", 9), relief="flat", padx=10, pady=7, state="disabled", cursor="hand2")
     btn_open.pack(side="right", padx=(8, 0))
 
-    btn_play = tk.Button(btn_row, text="Play on PC", command=play_pc, bg=MINT, fg="#FFFFFF", font=("Segoe UI", 9, "bold"), relief="flat", padx=12, pady=7, state="disabled", cursor="hand2")
+    btn_play = tk.Button(btn_row, text="Play on PC", command=play_pc, bg=MINT, fg="#FFFFFF", font=("Segoe UI", 9, "bold"), relief="flat", padx=10, pady=7, state="disabled", cursor="hand2")
     btn_play.pack(side="right")
 
     tk.Label(root, text="No game files are included or uploaded  ·  Luminous Rabbit is open-source (MIT)", font=("Segoe UI", 8), fg=MUTED, bg=BG).pack(pady=(0, 8))
