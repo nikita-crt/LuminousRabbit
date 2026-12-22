@@ -1,0 +1,25 @@
+cmake_minimum_required(VERSION 3.16)
+project(LuminousRabbit LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(SDL2 REQUIRED)
+
+add_executable(${PROJECT_NAME}
+    src/main.cpp
+)
+
+target_compile_options(${PROJECT_NAME} PRIVATE -O2 -Wall -Wextra)
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    SDL2::SDL2main
+    SDL2::SDL2
+)
+
+create_pbp_file(
+    TARGET ${PROJECT_NAME}
+    TITLE "Luminous Rabbit"
+    ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/ICON0.PNG"
+    BACKGROUND_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/PIC1.PNG"
+    VERSION 01.00
+)
