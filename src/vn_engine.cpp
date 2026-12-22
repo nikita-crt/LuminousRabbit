@@ -302,6 +302,26 @@ std::string char_slot_key(const std::string &name) {
     return name.substr(0, std::min<std::size_t>(4, name.size()));
 }
 
+// Map Yosuga no Sora Japanese script names (used in CLEAR_CHAR / MOVE) to 2-char sprite prefixes.
+std::string resolve_char_slot_key(const std::string &id) {
+    static const struct { const char *jp; const char *prefix; } kJpMap[] = {
+        {"\xE7\xA9\xB9", "ca"},                 // 穹 (Sora)
+        {"\xE5\xA5\x88\xE7\xB7\x92", "cb"},     // 奈緒 (Nao)
+        {"\xE7\x91\x9B", "cc"},                 // 瑛 (Akira)
+        {"\xE4\xB8\x80\xE8\x91\x89", "cd"},     // 一葉 (Kazuha)
+        {"\xE5\x88\x9D\xE4\xBD\xB3", "ce"},     // 初佳 (Motoka)
+        {"\xE4\xBA\xAE\xE5\xB9\xB3", "cf"},     // 亮平 (Ryouhei)
+        {"\xE3\x82\x84\xE3\x81\xB2\xE3\x82\x8D", "cg"}, // やひろ (Yahiro)
+        {"\xE6\xA2\xA2", "ch"},                 // 梢 (Kozue / Class Rep)
+        {"\xE9\x9A\x86\xE4\xB9\x8B", "cj"},     // 隆之 (Yamanashi)
+        {"\xE7\xB9\x81\xE6\xB2\xBB", "ck"},     // 繁治 (Kazuha's Father)
+    };
+    for (const auto &m : kJpMap) {
+        if (id == m.jp) return m.prefix;
+    }
+    return char_slot_key(lower_str(id));
+}
+
 // Measure transparent rows below the lowest opaque pixel so cut-off bust sprites sit flush to the bottom edge.
 int measure_surface_bottom_pad(SDL_Surface *surf) {
     if (surf == nullptr || surf->w <= 0 || surf->h <= 0) return 0;
@@ -902,10 +922,18 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
 }
 
 void VnEngine::move_char(const std::string &id, int mx, int my, int time_ms, bool leaving) {
-    (void)id;
-    // Animate the most recently placed matching slot (or top slot if JP character name id is used).
     if (chars_.empty()) return;
-    CharSlot &slot = chars_.back();
+    CharSlot *target = &chars_.back();
+    if (!id.empty() && id != "-1") {
+        const std::string key = resolve_char_slot_key(id);
+        for (CharSlot &slot : chars_) {
+            if (char_slot_key(slot.file) == key) {
+                target = &slot;
+                break;
+            }
+        }
+    }
+    CharSlot &slot = *target;
     slot.move_from_x = slot.x;
     slot.move_from_y = slot.y;
     slot.move_to_x = slot.x + mx;
@@ -930,11 +958,11 @@ void VnEngine::set_tone(const std::string &tone_type) {
 }
 
 void VnEngine::clear_chars(const std::string &id) {
-    if (id.empty()) {
+    if (id.empty() || id == "-1") {
         clear_char_textures();
         return;
     }
-    const std::string slot_key = char_slot_key(lower_str(id));
+    const std::string slot_key = resolve_char_slot_key(id);
     bool removed = false;
     chars_.erase(std::remove_if(chars_.begin(), chars_.end(),
                                 [&](CharSlot &slot) {

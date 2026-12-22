@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
 import io
 import os
 import shutil
@@ -82,7 +83,7 @@ def index_archive(path: Path) -> Dict[str, xp3_extract.Entry]:
         p = Path(entry.name)
         key = p.stem.lower()
         ext = p.suffix.lower()
-        if ext in (".tlg", ".png", ".ogg"):
+        if ext in (".tlg", ".png", ".ogg", ".csv"):
             by_stem[f"{key}{ext}"] = entry
     return by_stem
 
@@ -117,22 +118,17 @@ def _hidden_subprocess_kwargs() -> dict:
     return {}
 
 
-def convert_image(
+def decode_raw_to_pil(
     tlg2png: Path,
     tmp_dir: Path,
     raw: bytes,
     entry_name: str,
-    dest: Path,
-    is_char: bool,
-    optimize: bool = False,
-) -> bool:
-    if dest.is_file():
-        return True
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    tag_hint: str,
+) -> Optional[Image.Image]:
+    """Decode a raw TLG/PNG entry into an RGBA Pillow Image (caller owns cleanup via return)."""
     ext = Path(entry_name).suffix.lower()
-    tag = f"{dest.parent.name}_{dest.stem}_{os.getpid()}_{threading.get_ident()}"
-    tmp_out = dest.with_suffix(".tmp.png")
     if ext == ".tlg":
+        tag = f"{tag_hint}_{os.getpid()}_{threading.get_ident()}"
         tmp_tlg = tmp_dir / f"{tag}.tlg"
         tmp_png = tmp_dir / f"{tag}.png"
         tmp_tlg.write_bytes(raw)
@@ -145,26 +141,77 @@ def convert_image(
         if res.returncode != 0 or not tmp_png.is_file():
             tmp_png.unlink(missing_ok=True)
             print(f"  WARN: failed to decode {entry_name}", file=sys.stderr)
-            return False
+            return None
         try:
             with Image.open(tmp_png) as img:
-                out_img = resize_char(img) if is_char else resize_bg(img)
-                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6 if optimize else 3)
-            tmp_out.replace(dest)
+                return img.convert("RGBA").copy()
         finally:
             tmp_png.unlink(missing_ok=True)
-            tmp_out.unlink(missing_ok=True)
-        return True
     if ext == ".png":
-        try:
-            with Image.open(io.BytesIO(raw)) as img:
-                out_img = resize_char(img) if is_char else resize_bg(img)
-                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6 if optimize else 3)
-            tmp_out.replace(dest)
-        finally:
-            tmp_out.unlink(missing_ok=True)
+        with Image.open(io.BytesIO(raw)) as img:
+            return img.convert("RGBA").copy()
+    return None
+
+
+def load_composite_tables(
+    archive_path: Path,
+    entries_by_key: Dict[str, xp3_extract.Entry],
+) -> Dict[str, Tuple[str, str, int, int]]:
+    """Read Yosuga no Sora CSV diff-patch tables: tag -> (base, diff, x, y)."""
+    table: Dict[str, Tuple[str, str, int, int]] = {}
+    if not archive_path.is_file():
+        return table
+    csv_entries = [e for k, e in entries_by_key.items() if k.endswith(".csv")]
+    if not csv_entries:
+        return table
+    with archive_path.open("rb") as fp:
+        for e in csv_entries:
+            try:
+                text = xp3_extract.read_entry(fp, e).decode("cp932", errors="replace")
+                for row in csv.DictReader(io.StringIO(text)):
+                    tag = (row.get("tag") or "").strip().lower()
+                    base = (row.get("base") or "").strip().lower()
+                    diff = (row.get("diff") or "").strip().lower()
+                    if not tag or not diff or not base:
+                        continue
+                    x = int((row.get("x") or "0").strip() or 0)
+                    y = int((row.get("y") or "0").strip() or 0)
+                    table[tag] = (base, diff, x, y)
+            except Exception:
+                continue
+    return table
+
+
+def convert_image(
+    tlg2png: Path,
+    tmp_dir: Path,
+    raw: bytes,
+    entry_name: str,
+    dest: Path,
+    is_char: bool,
+    optimize: bool = False,
+    overwrite: bool = False,
+    base_img: Optional[Image.Image] = None,
+    diff_xy: Tuple[int, int] = (0, 0),
+) -> bool:
+    if dest.is_file() and not overwrite:
         return True
-    return False
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_out = dest.with_suffix(".tmp.png")
+    img = decode_raw_to_pil(tlg2png, tmp_dir, raw, entry_name, f"{dest.parent.name}_{dest.stem}")
+    if img is None:
+        return False
+    try:
+        if base_img is not None:
+            canvas = base_img.convert("RGBA").copy()
+            canvas.alpha_composite(img, diff_xy)
+            img = canvas
+        out_img = resize_char(img) if is_char else resize_bg(img)
+        out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6 if optimize else 3)
+        tmp_out.replace(dest)
+    finally:
+        tmp_out.unlink(missing_ok=True)
+    return True
 
 
 def run_build(
@@ -175,6 +222,7 @@ def run_build(
     jobs: Optional[int] = None,
     optimize_png: bool = False,
     include_voices: bool = False,
+    recomposite: bool = False,
     progress_cb: Optional[Callable[[str, int, int], None]] = None,
     cancel_flag: Optional[threading.Event] = None,
 ) -> int:
@@ -233,6 +281,12 @@ def run_build(
     event_idx = index_archive(event_p)
     char_idx = index_archive(char_p)
 
+    # Load Yosuga no Sora diff-patch CSV tables so expression faces & Event CG diffs
+    # are composited onto their full base images instead of being stretched standalone!
+    char_comp = load_composite_tables(char_p, char_idx)
+    event_comp = load_composite_tables(event_p, event_idx)
+    print(f"Loaded composite tables: char={len(char_comp)} event={len(event_comp)} diff patches", flush=True)
+
     tmp_dir = work_dir / "tmp_conv"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
@@ -262,24 +316,34 @@ def run_build(
                     return ap, e
         return None
 
-    def process_batch(names: Set[str], subdir: str, is_char: bool, label: str) -> Tuple[int, List[str]]:
+    def process_batch(
+        names: Set[str],
+        subdir: str,
+        is_char: bool,
+        label: str,
+        comp_table: Dict[str, Tuple[str, str, int, int]],
+        force_comp: bool = False,
+    ) -> Tuple[int, List[str]]:
         missing: List[str] = []
-        todo: List[Tuple[str, Path, xp3_extract.Entry, Path]] = []
+        todo: List[Tuple[str, Path, xp3_extract.Entry, Path, Optional[Tuple[str, int, int]]]] = []
         seen_dest: Set[Path] = set()
         done = 0
         for name in sorted(names):
-            dest = out / subdir / f"{name.lower()}.png"
+            key = name.lower()
+            dest = out / subdir / f"{key}.png"
             if dest in seen_dest:
                 continue
             seen_dest.add(dest)
-            if dest.is_file():
+            comp_info = comp_table.get(key)
+            if dest.is_file() and not (force_comp and comp_info is not None):
                 done += 1
                 continue
             found = find_img(name, is_char)
             if found is None:
                 missing.append(name)
                 continue
-            todo.append((name, found[0], found[1], dest))
+            patch_meta = (comp_info[0], comp_info[2], comp_info[3]) if comp_info is not None else None
+            todo.append((name, found[0], found[1], dest, patch_meta))
 
         if not todo:
             return done, missing
@@ -288,14 +352,50 @@ def run_build(
         failed: List[str] = []
         completed = 0
 
-        def worker(item: Tuple[str, Path, xp3_extract.Entry, Path]) -> Tuple[str, bool]:
+        # Cache decoded base images briefly during compositing (cleared after batch).
+        base_cache: Dict[str, Optional[Image.Image]] = {}
+        base_lock = threading.Lock()
+
+        def get_base_image(base_key: str) -> Optional[Image.Image]:
+            with base_lock:
+                if base_key in base_cache:
+                    return base_cache[base_key]
+            bf = find_img(base_key, is_char)
+            if bf is None:
+                with base_lock:
+                    base_cache[base_key] = None
+                return None
+            braw = read_xp3(bf[0], bf[1])
+            bimg = decode_raw_to_pil(tlg2png, tmp_dir, braw, bf[1].name, f"base_{subdir}_{base_key}")
+            with base_lock:
+                base_cache[base_key] = bimg
+            return bimg
+
+        def worker(item: Tuple[str, Path, xp3_extract.Entry, Path, Optional[Tuple[str, int, int]]]) -> Tuple[str, bool]:
             if cancel_flag is not None and cancel_flag.is_set():
                 return item[0], False
-            name, ap, entry, dest = item
+            name, ap, entry, dest, patch_meta = item
             raw = read_xp3(ap, entry)
             if cancel_flag is not None and cancel_flag.is_set():
                 return name, False
-            ok = convert_image(tlg2png, tmp_dir, raw, entry.name, dest, is_char, optimize=optimize_png)
+            base_img = None
+            diff_xy = (0, 0)
+            if patch_meta is not None:
+                base_key, dx, dy = patch_meta
+                base_img = get_base_image(base_key)
+                diff_xy = (dx, dy)
+            ok = convert_image(
+                tlg2png,
+                tmp_dir,
+                raw,
+                entry.name,
+                dest,
+                is_char,
+                optimize=optimize_png,
+                overwrite=(force_comp and patch_meta is not None),
+                base_img=base_img,
+                diff_xy=diff_xy,
+            )
             return name, ok
 
         pool = ThreadPoolExecutor(max_workers=max(1, n_jobs))
@@ -316,12 +416,16 @@ def run_build(
                 if completed % 100 == 0 or completed == len(todo):
                     print(f"  {label}: {completed}/{len(todo)} ({time.monotonic() - t0:.1f}s)", flush=True)
         finally:
+            base_cache.clear()
             pool.shutdown(wait=cancel_flag is None or not cancel_flag.is_set(), cancel_futures=True)
 
         return done, missing + failed
 
-    n_cg, missing_cg = process_batch(cgs, "bg", False, "bg/cg")
-    n_char, missing_char = process_batch(chars, "char", True, "char")
+    n_cg, missing_cg = process_batch(cgs, "bg", False, "bg/cg", event_comp, force_comp=recomposite)
+    n_char, missing_char = process_batch(chars, "char", True, "char", char_comp, force_comp=recomposite)
+    (out / ".sprites_composited_v1").write_text(
+        f"char_comp={len(char_comp)}\nevent_comp={len(event_comp)}\n", encoding="utf-8"
+    )
 
     def copy_ogg(name: str, subdir: str) -> bool:
         base = name.lower()
@@ -412,6 +516,7 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 4), help="Parallel worker threads")
     parser.add_argument("--optimize-png", action="store_true", help="Run slower Pillow PNG optimize pass")
     parser.add_argument("--include-voices", action="store_true", help="Also extract voice.xp3 .ogg lines (~900 MB)")
+    parser.add_argument("--recomposite", action="store_true", help="Rebuild only diff-patch sprites & Event CGs")
     args = parser.parse_args()
     return run_build(
         game_dir=args.game_dir,
@@ -421,6 +526,7 @@ def main() -> int:
         jobs=args.jobs,
         optimize_png=args.optimize_png,
         include_voices=args.include_voices,
+        recomposite=args.recomposite,
     )
 
 

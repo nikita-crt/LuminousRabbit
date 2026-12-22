@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.2"
+APP_VERSION = "1.9.3"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -600,6 +600,17 @@ def diagnose_install(raw_out_dir: Path) -> dict:
                 add("warn", "Opening movie (optional)", "Incomplete — re-run 'Convert & Prepare'")
         else:
             add("warn", "Opening movie (optional)", "Not converted (optional — requires ffmpeg)")
+
+        comp_marker = inspect_data / ".sprites_composited_v1"
+        if (inspect_data / "char").is_dir():
+            if comp_marker.is_file():
+                add("ok", "Sprite compositing", "All diff-patch faces & Event CGs properly composited")
+            else:
+                add(
+                    "warn",
+                    "Old uncomposited sprites",
+                    "Re-run 'Convert & Prepare' (with your PC game folder) or build_psp_data.py --recomposite to fix giant zoomed-in faces!",
+                )
 
     auto_fix_count = sum(1 for it in items if it["status"] == "fixable")
     return {
