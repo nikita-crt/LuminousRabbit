@@ -24,4 +24,9 @@
   - `tools/tlg2png.c`: decodificador TLG6.0 (+ SDS) en C puro (`-Wall -Wextra`, 0 warnings). Incluye tabla `TVPTLG6GolombCompressed` exacta, redondeo `avg2`, orden de canales `(R, G, B)` correcto y diccionario LZSS inicializado de TLG5/6. Verificado pixel-perfect en `bg/B01a.tlg` (`800×600`, `alpha=255.0`) y `patch/B07a.tlg` (`800×600`, `alpha=255.0`).
   - `tools/kag_compile.py`: compila los **306 escenarios** completos (mezclando `patch/` sobre `data/scenario/`) a bytecode binario **`LRVN` v1**: `96,056` instrucciones, `39,292` líneas de diálogo en solo **`3.82 MB`**.
 - **Primer `EBOOT.PBP`** (`1.6 MB`): compila con `pspdev v20261203` y arranca limpio en `PPSSPPHeadless` (`480×272`, doble buffer `04000000` / `04044000`).
-- Siguiente paso: leer los `.lrvn` dentro del `EBOOT.PBP` para renderizar la **primera escena real** (fondo `B01a` redimensionado a `480×272` + caja de texto + avance con `X` + música `.ogg`).
+- **Primera escena jugable (`v0.2.0`, 2026-12-21)**:
+  - `tools/build_psp_data.py`: convierte escenarios `.lrvn`, fondos/CGs (`480×272` PNG), sprites (`alto=272` PNG con alfa) y copia `.ogg` (BGM/SFX) a `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/psp_data/`.
+  - Probado con `00_a001` y `00_a002`: **`scripts=2`, `bg/cg=10/10`, `char=13/13`, `bgm=3/3`, `se=6/6`** en apenas **`8.8 MB`**.
+  - `src/vn_engine.hpp` / `src/vn_engine.cpp`: motor `LRVN` nativo con `SDL2_image` y `SDL2_mixer` (`libvorbisfile`/`libvorbis`/`libogg`): fondos, capas de personajes posicionadas en `800×600` → `480×272`, caja de diálogo con nombre y ajuste de líneas, BGM con fade, SFX, ocultar UI (`Triángulo`), salto de escenario (`L`/`R`) y guardado automático (`save.dat`).
+  - `build/EBOOT.PBP` (`3.9 MB`) verificado en `PPSSPPHeadless`: abre `data/scripts/order.txt`, inicializa audio PSP a `44.1 kHz` (`sceAudioChReserve` + `sceAudioOutputPannedBlocking`) y corre en `480×272` sin errores.
+- Siguiente paso: convertir los 306 escenarios completos (`--scenarios` vacío) y añadir **transiciones, menú de elecciones (`@if`), backlog y salas vivas del Museo Digital** (reproductor de música y galería local).

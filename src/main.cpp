@@ -3,6 +3,7 @@
 
 #include "font8x8.h"
 #include "logo_data.h"
+#include "vn_engine.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -24,7 +26,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.1.0";
+constexpr const char *kVersion = "0.2.0";
 
 struct Color {
     std::uint8_t r, g, b, a;
@@ -39,7 +41,7 @@ constexpr Color kLavender{196, 152, 255, 255};
 constexpr Color kGold{255, 224, 130, 255};
 constexpr Color kWarn{255, 132, 112, 255};
 
-enum class Screen { Main, Museum, Room, PlayNotice, Settings };
+enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings };
 
 struct Star {
     float x, y, phase, speed;
@@ -162,6 +164,9 @@ enum PspButton {
     kBtnAccept = 1u << 4,
     kBtnBack = 1u << 5,
     kBtnStart = 1u << 6,
+    kBtnTriangle = 1u << 7,
+    kBtnL = 1u << 8,
+    kBtnR = 1u << 9,
 };
 
 std::uint32_t read_psp_buttons() {
@@ -175,6 +180,9 @@ std::uint32_t read_psp_buttons() {
     if (pad.Buttons & PSP_CTRL_CROSS) mask |= kBtnAccept;
     if (pad.Buttons & PSP_CTRL_CIRCLE) mask |= kBtnBack;
     if (pad.Buttons & PSP_CTRL_START) mask |= kBtnStart;
+    if (pad.Buttons & PSP_CTRL_TRIANGLE) mask |= kBtnTriangle;
+    if (pad.Buttons & PSP_CTRL_LTRIGGER) mask |= kBtnL;
+    if (pad.Buttons & PSP_CTRL_RTRIGGER) mask |= kBtnR;
     return mask;
 }
 #else
@@ -186,9 +194,25 @@ enum PspButton {
     kBtnAccept = 1u << 4,
     kBtnBack = 1u << 5,
     kBtnStart = 1u << 6,
+    kBtnTriangle = 1u << 7,
+    kBtnL = 1u << 8,
+    kBtnR = 1u << 9,
 };
 std::uint32_t read_psp_buttons() { return 0; }
 #endif
+
+std::string find_data_dir() {
+    static const char *const kCandidates[] = {
+        "ms0:/PSP/GAME/LuminousRabbit/data",
+        "data",
+        "psp_data",
+    };
+    for (const char *path : kCandidates) {
+        std::ifstream test(std::string(path) + "/scripts/order.txt");
+        if (test) return path;
+    }
+    return "data";
+}
 
 void set_color(SDL_Renderer *r, Color c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
 
@@ -275,7 +299,7 @@ int main(int, char **) {
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     scePowerSetClockFrequency(333, 333, 166);
 #endif
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) return 1;
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) return 1;
     SDL_Window *window = SDL_CreateWindow("Luminous Rabbit", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                           kScreenW, kScreenH, SDL_WINDOW_SHOWN);
     SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -285,6 +309,8 @@ int main(int, char **) {
         return 1;
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+
+    lr::VnEngine vn(renderer, find_data_dir());
 
     SDL_Texture *logo = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, kLogoW, kLogoH);
     if (logo != nullptr) {
@@ -324,6 +350,9 @@ int main(int, char **) {
                 case SDLK_RIGHT: buttons |= kBtnRight; break;
                 case SDLK_RETURN: case SDLK_z: buttons |= kBtnAccept; break;
                 case SDLK_ESCAPE: case SDLK_x: buttons |= kBtnBack; break;
+                case SDLK_h: buttons |= kBtnTriangle; break;
+                case SDLK_q: buttons |= kBtnL; break;
+                case SDLK_e: buttons |= kBtnR; break;
                 default: break;
                 }
             }
@@ -336,10 +365,22 @@ int main(int, char **) {
             if (pressed & kBtnDown) main_sel = (main_sel + 1) % 4;
             if (pressed & kBtnStart) screen = Screen::Museum;
             if (pressed & kBtnAccept) {
-                if (main_sel == 0) screen = Screen::PlayNotice;
-                else if (main_sel == 1) screen = Screen::Museum;
+                if (main_sel == 0) {
+                    if (vn.has_data() && vn.start(true)) screen = Screen::Playing;
+                    else screen = Screen::PlayNotice;
+                } else if (main_sel == 1) screen = Screen::Museum;
                 else if (main_sel == 2) screen = Screen::Settings;
                 else g_running = false;
+            }
+        } else if (screen == Screen::Playing) {
+            if (pressed & kBtnAccept) vn.advance();
+            if (pressed & kBtnTriangle) vn.toggle_ui();
+            if (pressed & kBtnL) vn.step_scenario(-1);
+            if (pressed & kBtnR) vn.step_scenario(1);
+            if (pressed & kBtnBack) {
+                vn.save_progress();
+                vn.stop_audio();
+                screen = Screen::Main;
             }
         } else if (screen == Screen::Museum) {
             const int col = museum_sel % 2;
@@ -372,12 +413,18 @@ int main(int, char **) {
         }
 
         const float elapsed = static_cast<float>(SDL_GetTicks() - start_ticks) / 1000.f;
+        if (screen == Screen::Playing) {
+            vn.render(elapsed);
+            SDL_RenderPresent(renderer);
+            SDL_Delay(16);
+            continue;
+        }
         draw_background(renderer, stars, elapsed, stars_on);
 
         if (screen == Screen::Main) {
             // Header
             draw_text(renderer, 22, 18, "Luminous Rabbit", kText, 2);
-            draw_text(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.1.0)", kMuted, 1);
+            draw_text(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.2.0)", kMuted, 1);
 
             // NSFW badge
             fill_rect(renderer, 22, 54, 210, 16, {62, 24, 30, 220});
@@ -385,7 +432,12 @@ int main(int, char **) {
             draw_text(renderer, 30, 58, "18+ NSFW / SENSITIVE THEMES", kWarn, 1);
 
             // Menu buttons
-            draw_button(renderer, 22, 86, 210, 28, "Play (VN Engine)", main_sel == 0, kAccent);
+            char play_label[64];
+            if (vn.has_data())
+                std::snprintf(play_label, sizeof play_label, "Play (%zu scene%s)", vn.scenario_count(), vn.scenario_count() == 1 ? "" : "s");
+            else
+                std::snprintf(play_label, sizeof play_label, "Play (no data yet)");
+            draw_button(renderer, 22, 86, 210, 28, play_label, main_sel == 0, kAccent);
             draw_button(renderer, 22, 122, 210, 28, "Digital Museum", main_sel == 1, kLavender);
             draw_button(renderer, 22, 158, 210, 28, "Settings", main_sel == 2, kGold);
             draw_button(renderer, 22, 194, 210, 28, "Exit", main_sel == 3, kWarn);
