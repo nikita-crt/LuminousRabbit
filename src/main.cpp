@@ -16,10 +16,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <dirent.h>
+#include <exception>
 #include <fstream>
 #include <map>
 #include <string>
@@ -41,7 +44,98 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.9.1";
+constexpr const char *kVersion = "1.9.2";
+
+// Lightweight crash log + unclean-exit breadcrumb (works on PSP, Linux & Windows).
+// Keeps crash.log at <data_dir>/crash.log and tracks last state in <data_dir>/last_session.txt.
+char g_crash_log_path[256] = {};
+char g_crash_session_path[256] = {};
+char g_crash_ctx[384] = "init";
+
+void append_crash_line(const char *kind, const char *detail) {
+    if (g_crash_log_path[0] == '\0') return;
+    std::FILE *f = std::fopen(g_crash_log_path, "ab");
+    if (f == nullptr) return;
+    // Cap crash.log around 64 KB so it never bloats the Memory Stick.
+    std::fseek(f, 0, SEEK_END);
+    if (std::ftell(f) > 65536L) {
+        std::fclose(f);
+        f = std::fopen(g_crash_log_path, "wb");
+        if (f == nullptr) return;
+    }
+    std::time_t now = std::time(nullptr);
+    std::tm *lt = std::localtime(&now);
+    char ts[32] = "unknown";
+    if (lt != nullptr) std::strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", lt);
+    std::fprintf(f, "[%s] v%s %s: %s | ctx=%s\n", ts, kVersion, kind, detail, g_crash_ctx);
+    std::fclose(f);
+}
+
+void crash_signal_handler(int sig) {
+    const char *name = "SIG";
+    if (sig == SIGSEGV) name = "SIGSEGV";
+    else if (sig == SIGABRT) name = "SIGABRT";
+    else if (sig == SIGFPE) name = "SIGFPE";
+    else if (sig == SIGILL) name = "SIGILL";
+#ifdef SIGBUS
+    else if (sig == SIGBUS) name = "SIGBUS";
+#endif
+    append_crash_line("SIGNAL", name);
+    std::signal(sig, SIG_DFL);
+    std::raise(sig);
+}
+
+void crash_terminate_handler() {
+    append_crash_line("TERMINATE", "uncaught C++ exception");
+    std::abort();
+}
+
+void record_crash_breadcrumb(const char *screen_name, const std::string &scenario, std::size_t pc,
+                             const std::string &bg, const std::string &voice, const std::string &movie) {
+    std::snprintf(g_crash_ctx, sizeof g_crash_ctx,
+                  "screen=%s sc=%s pc=%zu bg=%s voice=%s movie=%s",
+                  screen_name, scenario.c_str(), pc, bg.c_str(), voice.c_str(), movie.c_str());
+    if (g_crash_session_path[0] == '\0') return;
+    std::ofstream out(g_crash_session_path, std::ios::trunc);
+    if (out) out << "clean_exit=0\n" << "version=" << kVersion << '\n' << g_crash_ctx << '\n';
+}
+
+void mark_clean_exit() {
+    if (g_crash_session_path[0] == '\0') return;
+    std::ofstream out(g_crash_session_path, std::ios::trunc);
+    if (out) out << "clean_exit=1\n" << "version=" << kVersion << '\n';
+}
+
+void init_crash_logger(const std::string &data_dir) {
+    std::snprintf(g_crash_log_path, sizeof g_crash_log_path, "%s/crash.log", data_dir.c_str());
+    std::snprintf(g_crash_session_path, sizeof g_crash_session_path, "%s/last_session.txt", data_dir.c_str());
+    // If previous run did not exit cleanly (e.g., hard PSP kernel exception/freeze), record its last state!
+    {
+        std::ifstream in(g_crash_session_path);
+        if (in) {
+            bool clean = false;
+            std::string prev_ctx;
+            for (std::string line; std::getline(in, line);) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+                if (line == "clean_exit=1") clean = true;
+                else if (line.rfind("screen=", 0) == 0) prev_ctx = line;
+            }
+            if (!clean && !prev_ctx.empty()) {
+                std::snprintf(g_crash_ctx, sizeof g_crash_ctx, "%s", prev_ctx.c_str());
+                append_crash_line("UNCLEAN_EXIT", "previous session crashed or froze");
+            }
+        }
+    }
+    std::set_terminate(crash_terminate_handler);
+    std::signal(SIGSEGV, crash_signal_handler);
+    std::signal(SIGABRT, crash_signal_handler);
+    std::signal(SIGFPE, crash_signal_handler);
+    std::signal(SIGILL, crash_signal_handler);
+#ifdef SIGBUS
+    std::signal(SIGBUS, crash_signal_handler);
+#endif
+    record_crash_breadcrumb("Startup", "", 0, "", "", "");
+}
 
 // Lightweight streaming reader for LRMV v1 (single-file zlib-compressed RGB565LE video).
 struct LrmvReader {
@@ -742,6 +836,7 @@ lr::ButtonIcon bind_to_icon(lr::PspBindId id) {
     case lr::PspBindId::LTrigger: return lr::ButtonIcon::L;
     case lr::PspBindId::RTrigger: return lr::ButtonIcon::R;
     case lr::PspBindId::Start: return lr::ButtonIcon::Start;
+    case lr::PspBindId::Select: return lr::ButtonIcon::Select;
     default: return lr::ButtonIcon::Cross;
     }
 }
@@ -997,9 +1092,11 @@ int main(int argc, char **argv) {
     scePowerSetClockFrequency(clock_333 ? 333 : 222, clock_333 ? 333 : 222, clock_333 ? 166 : 111);
 #endif
 
+    init_crash_logger(data_dir);
     lr::VnEngine vn(renderer, data_dir);
     vn.set_theme(g_theme);
     vn.set_textbox_prefs(box_prefs);
+    vn.set_controls_prefs(ctrl_prefs);
     lr::Museum museum(renderer, data_dir, collection_dir);
     lr::MusicPlayerState music_state;
     ThumbCache thumb_cache(renderer);
@@ -1121,6 +1218,42 @@ int main(int argc, char **argv) {
     const std::uint32_t start_ticks = SDL_GetTicks();
 
     // Central PSP 2 MB VRAM budget manager: only the active screen holds heavy textures!
+    auto screen_label = [](Screen s) -> const char * {
+        switch (s) {
+        case Screen::Main: return "Main";
+        case Screen::Playing: return "Playing";
+        case Screen::PauseMenu: return "PauseMenu";
+        case Screen::SaveLoad: return "SaveLoad";
+        case Screen::Museum: return "Museum";
+        case Screen::Room: return "Room";
+        case Screen::MoviePlayer: return "MoviePlayer";
+        case Screen::Flowchart: return "Flowchart";
+        case Screen::PlayNotice: return "PlayNotice";
+        case Screen::ExtrasNotice: return "ExtrasNotice";
+        case Screen::Settings: return "Settings";
+        case Screen::TextBoxSettings: return "TextBoxSettings";
+        case Screen::ControlsSettings: return "ControlsSettings";
+        }
+        return "Unknown";
+    };
+    std::string last_bc_sc;
+    std::string last_bc_bg;
+    std::string last_bc_voice;
+    Screen last_bc_screen = Screen::Main;
+    auto sync_breadcrumb = [&](bool force) {
+        const std::string mv = (active_movie_idx >= 0 && active_movie_idx < static_cast<int>(movies.size()))
+                                   ? movies[static_cast<std::size_t>(active_movie_idx)].id
+                                   : std::string();
+        if (!force && screen == last_bc_screen && vn.current_scenario() == last_bc_sc &&
+            vn.current_bg_name() == last_bc_bg && vn.current_voice() == last_bc_voice) {
+            return;
+        }
+        last_bc_screen = screen;
+        last_bc_sc = vn.current_scenario();
+        last_bc_bg = vn.current_bg_name();
+        last_bc_voice = vn.current_voice();
+        record_crash_breadcrumb(screen_label(screen), last_bc_sc, vn.current_pc(), last_bc_bg, last_bc_voice, mv);
+    };
     auto switch_screen = [&](Screen next) {
         if (next == screen) return;
         const bool to_play = (next == Screen::Playing || next == Screen::PauseMenu);
@@ -1137,6 +1270,7 @@ int main(int argc, char **argv) {
             lr::soft_text().clear_cache();
         }
         screen = next;
+        sync_breadcrumb(true);
     };
 
     while (g_running) {
@@ -1238,7 +1372,8 @@ int main(int argc, char **argv) {
                     screen = Screen::PauseMenu;
                 }
             } else {
-                const std::uint32_t bound_used = act_ok | act_back | act_hide | act_log | act_auto | act_prev_scene | act_next_scene;
+                const std::uint32_t primary_used = act_ok | act_back | act_hide | act_log | act_auto;
+                const std::uint32_t bound_used = primary_used | act_prev_scene | act_next_scene;
                 if (pressed & act_ok) vn.advance();
                 if (pressed & kBtnLeft) vn.rollback();
                 if (pressed & kBtnRight) vn.toggle_skip_mode();
@@ -1247,8 +1382,8 @@ int main(int argc, char **argv) {
                 if (pressed & act_hide) vn.toggle_ui();
                 if (pressed & act_log) vn.toggle_backlog();
                 if (pressed & act_auto) vn.toggle_auto_mode();
-                if (pressed & act_prev_scene) vn.step_scenario(-1);
-                if (pressed & act_next_scene) vn.step_scenario(1);
+                if ((pressed & act_prev_scene) && !(primary_used & act_prev_scene)) vn.step_scenario(-1);
+                if ((pressed & act_next_scene) && !(primary_used & act_next_scene)) vn.step_scenario(1);
                 if (pressed & act_back) {
                     pause_sel = 0;
                     screen = Screen::PauseMenu;
@@ -1611,7 +1746,7 @@ int main(int argc, char **argv) {
             }
             if (pressed & act_back) screen = settings_return_screen;
         } else if (screen == Screen::TextBoxSettings) {
-            constexpr int kBoxRows = 18;
+            constexpr int kBoxRows = 20;
             if (pressed & kBtnUp) box_sel = (box_sel + kBoxRows - 1) % kBoxRows;
             if (pressed & kBtnDown) box_sel = (box_sel + 1) % kBoxRows;
             int delta = 0;
@@ -1634,10 +1769,12 @@ int main(int argc, char **argv) {
                 case 11: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
                 case 12: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
                 case 13: box_prefs.skip_read_only = !box_prefs.skip_read_only; break;
-                case 14: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
-                case 15: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
-                case 16: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
-                case 17: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
+                case 14: box_prefs.show_quick_bar = !box_prefs.show_quick_bar; break;
+                case 15: box_prefs.show_status_pill = !box_prefs.show_status_pill; break;
+                case 16: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
+                case 17: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
+                case 18: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
+                case 19: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
                 default: break;
                 }
                 apply_gui_font();
@@ -1675,11 +1812,13 @@ int main(int argc, char **argv) {
                 } else if (ctrl_sel == 7 && (pressed & act_ok)) {
                     lr::reset_controls_defaults(ctrl_prefs);
                 }
+                vn.set_controls_prefs(ctrl_prefs);
                 lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
             }
             if (pressed & act_back) screen = Screen::Settings;
         }
 
+        sync_breadcrumb(false);
         lr::soft_text().begin_frame();
         if (screen == Screen::Playing) {
             vn.render(elapsed, false);
@@ -1880,7 +2019,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.9.1",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.9.2",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -2254,7 +2393,7 @@ int main(int argc, char **argv) {
                 lr::ui_draw_diamond(renderer, 400, 112, 3, {244, 218, 162, 235});
                 lr::ui_draw_ribbon_bow(renderer, 417, 146, {226, 202, 248, 230}, {244, 218, 162, 255});
             }
-            st.draw_center(417, 178, t.light_ui ? "Summer" : "Twilight", t.muted, 9, lr::FontKind::Body);
+            st.draw_center(417, 178, t.light_ui ? "Summer" : "Haruka", t.muted, 9, lr::FontKind::Body);
 
             lr::ui_draw_double_card(renderer, 24, 210, 434, 30, 10, t.panel_bg, t.btn_border_idle, t.panel_inner,
                                     t.panel_shadow);
@@ -2307,7 +2446,7 @@ int main(int argc, char **argv) {
                 {bind_to_icon(ctrl_prefs.cancel), "Back"},
             }, t.footer_text, 10, 8);
 
-            constexpr int kTotalRows = 18;
+            constexpr int kTotalRows = 20;
             constexpr int kVisRows = 4;
             lr::clamp_scroll(box_sel, box_scroll, kTotalRows, kVisRows);
 
@@ -2380,21 +2519,29 @@ int main(int argc, char **argv) {
                     draw_toggle_row(renderer, 22, ry, 428, 22, "Skip Read Only", box_prefs.skip_read_only, sel, t.mint);
                     break;
                 case 14:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Quick Control Bar", box_prefs.show_quick_bar, sel,
+                                    t.accent);
+                    break;
+                case 15:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Top Status Pill (Scene/Log)", box_prefs.show_status_pill,
+                                    sel, t.lavender);
+                    break;
+                case 16:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_master);
                     draw_slider_row(renderer, 22, ry, 428, 22, "Master Volume", "0%", buf,
                                     box_prefs.vol_master, 0, 100, sel, t.accent);
                     break;
-                case 15:
+                case 17:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_bgm);
                     draw_slider_row(renderer, 22, ry, 428, 22, "BGM Volume", "0%", buf,
                                     box_prefs.vol_bgm, 0, 100, sel, t.lavender);
                     break;
-                case 16:
+                case 18:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_sfx);
                     draw_slider_row(renderer, 22, ry, 428, 22, "SFX Volume", "0%", buf,
                                     box_prefs.vol_sfx, 0, 100, sel, t.gold);
                     break;
-                case 17:
+                case 19:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_voice);
                     draw_slider_row(renderer, 22, ry, 428, 22, "Voice Volume", "0%", buf,
                                     box_prefs.vol_voice, 0, 100, sel, t.mint);
@@ -2421,6 +2568,7 @@ int main(int argc, char **argv) {
     }
 
     stop_movie();
+    mark_clean_exit();
     if (movie_mtx != nullptr) SDL_DestroyMutex(movie_mtx);
     thumb_cache.clear();
     museum.destroy_preview();

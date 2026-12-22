@@ -402,6 +402,8 @@ int ui_btn_icon_width(ButtonIcon icon) {
         return 22;
     case ButtonIcon::Start:
         return 32;
+    case ButtonIcon::Select:
+        return 26;
     default:
         return 14;
     }
@@ -470,6 +472,9 @@ int ui_draw_btn_icon(SDL_Renderer *r, int x, int cy, ButtonIcon icon) {
         break;
     case ButtonIcon::Start:
         draw_pill(x, cy - 7, w, 14, "START", {244, 218, 162, 220});
+        break;
+    case ButtonIcon::Select:
+        draw_pill(x, cy - 7, w, 14, "SEL", {196, 210, 248, 220});
         break;
     case ButtonIcon::Arrows:
         draw_pill(x, cy - 7, w, 14, "< / >", badge_rim);

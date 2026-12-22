@@ -28,7 +28,7 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/ni
 
 1. **Asset converter (`tools/`)** — Python & pure-C tools (`tlg2png.c`, `xp3_extract.py`, `kag_compile.py`, `build_psp_data.py`, `convert_movies.py`) that read your local `.xp3` archives, decode **TLG6** images with true colors & alpha, resize backgrounds (`480×272`) and sprites (`height=272`), compile all **306 `.ks` scenarios** into compact **`LRVN v1`** bytecode, and optionally extract all **17,555 voice lines** and **opening movies**.
 2. **Native PSP / PC Engine & Launcher (`src/`)** — Built with `pspdev` + `SDL2` (`SDL2_ttf`, `SDL2_image`, `SDL2_mixer`):
-   - **Soft late-2000s anime VN / lolita summer UI** with 4 embedded open-source fonts (`Open Sans`, `Vera Serif`, `Open Sans Light`, `Open Sans Italic`) and two themes (**`Sora Summer`** & **`Twilight Lace`**).
+   - **Soft late-2000s anime VN / lolita summer UI** with 4 embedded open-source fonts (`Open Sans`, `Vera Serif`, `Open Sans Light`, `Open Sans Italic`) and two themes (**`Sora Summer`** & **`Twilight Haruka`**).
    - **Full Visual Novel Runtime**: crossfades, sprite fade-ins, `@Move` / `@Leave` / `@MoveCamera` / `@Flash` / `@Tone`, real `@if` / `@elsif` / `@else` branching, `@AddSelect` choices, persistent global flags, BGM, SFX, ambient loops (`@PlayEnvSe`), and full **voice acting**.
    - **Modern VN Features (`v1.0.0`)**:
      - **36 Save Slots** (6 pages × 6) with **BG thumbnails**, timestamps, and playtime

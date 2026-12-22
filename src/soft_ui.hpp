@@ -33,8 +33,9 @@ enum class ButtonIcon {
     R = 5,
     LR = 6,
     Start = 7,
-    Dpad = 8,
-    Arrows = 9,
+    Select = 8,
+    Dpad = 9,
+    Arrows = 10,
 };
 
 struct PromptItem {

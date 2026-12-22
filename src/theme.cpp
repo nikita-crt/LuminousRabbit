@@ -24,7 +24,7 @@ UiColor lerp_c(UiColor a, UiColor b, float t) {
 
 const UiTheme kTwilightLaceTheme{
     ThemeId::NightRabbit,
-    "Twilight Lace",
+    "Twilight Haruka",
     "Dusk velvet & pearls",
     false,
     {18, 22, 48, 255},     // velvety dusk indigo
@@ -409,6 +409,8 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "gui_font_scale=" << box.gui_font_scale << '\n';
     out << "gui_style_titles=" << (box.gui_style_titles ? 1 : 0) << '\n';
     out << "hide_extras_notice=" << (box.hide_extras_notice ? 1 : 0) << '\n';
+    out << "show_quick_bar=" << (box.show_quick_bar ? 1 : 0) << '\n';
+    out << "show_status_pill=" << (box.show_status_pill ? 1 : 0) << '\n';
     out << "vol_master=" << box.vol_master << '\n';
     out << "vol_bgm=" << box.vol_bgm << '\n';
     out << "vol_sfx=" << box.vol_sfx << '\n';
@@ -474,6 +476,10 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
             box.gui_style_titles = (std::atoi(line.c_str() + 17) != 0);
         } else if (line.rfind("hide_extras_notice=", 0) == 0) {
             box.hide_extras_notice = (std::atoi(line.c_str() + 19) != 0);
+        } else if (line.rfind("show_quick_bar=", 0) == 0) {
+            box.show_quick_bar = (std::atoi(line.c_str() + 15) != 0);
+        } else if (line.rfind("show_status_pill=", 0) == 0) {
+            box.show_status_pill = (std::atoi(line.c_str() + 17) != 0);
         } else if (line.rfind("vol_master=", 0) == 0) {
             box.vol_master = std::max(0, std::min(100, std::atoi(line.c_str() + 11)));
         } else if (line.rfind("vol_bgm=", 0) == 0) {

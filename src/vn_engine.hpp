@@ -131,6 +131,9 @@ public:
 
     void set_light_theme(bool light) { light_theme_ = light; }
     void set_textbox_prefs(const TextBoxPrefs &prefs);
+    void set_controls_prefs(const ControlsPrefs &prefs) { ctrl_prefs_ = prefs; }
+    [[nodiscard]] const std::string &current_voice() const { return voice_; }
+    [[nodiscard]] std::size_t current_pc() const { return pc_; }
     void set_theme(const UiTheme *theme) {
         active_theme_ = theme;
         if (theme != nullptr) light_theme_ = theme->light_ui;
@@ -252,6 +255,7 @@ private:
     bool ended_{};
     bool light_theme_{};
     TextBoxPrefs textbox_prefs_{};
+    ControlsPrefs ctrl_prefs_{};
     const UiTheme *active_theme_{};
 
     // Choice & branching state

@@ -1625,6 +1625,7 @@ void VnEngine::render_backlog() const {
 }
 
 void VnEngine::render_quick_bar(const UiTheme &theme) const {
+    if (!textbox_prefs_.show_quick_bar) return;
     const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
     const Rgba bg = pal.dark_bg ? Rgba{16, 20, 44, 212} : Rgba{250, 252, 255, 224};
     const Rgba out = pal.dark_bg ? Rgba{160, 162, 220, 175} : Rgba{106, 148, 216, 195};
@@ -1635,15 +1636,29 @@ void VnEngine::render_quick_bar(const UiTheme &theme) const {
     ui_fill_round_rect(renderer_, x, y, w, h, 7, bg);
     ui_stroke_round_rect(renderer_, x, y, w, h, 7, out);
 
-    // Compact icon legend so every control is unmistakable at a glance!
+    auto bind_icon = [](PspBindId id) -> ButtonIcon {
+        switch (id) {
+        case PspBindId::Cross: return ButtonIcon::Cross;
+        case PspBindId::Circle: return ButtonIcon::Circle;
+        case PspBindId::Triangle: return ButtonIcon::Triangle;
+        case PspBindId::Square: return ButtonIcon::Square;
+        case PspBindId::LTrigger: return ButtonIcon::L;
+        case PspBindId::RTrigger: return ButtonIcon::R;
+        case PspBindId::Start: return ButtonIcon::Start;
+        case PspBindId::Select: return ButtonIcon::Select;
+        default: return ButtonIcon::Cross;
+        }
+    };
+
+    // Reflect live remapped Controls settings so the legend always matches actual buttons.
     std::vector<PromptItem> items = {
         {ButtonIcon::Arrows, "Back/Skip"},
         {ButtonIcon::Dpad, "Voice"},
-        {ButtonIcon::Square, "Log"},
-        {ButtonIcon::Triangle, "UI"},
-        {ButtonIcon::Start, auto_mode_ ? "AUTO*" : "Auto"},
+        {bind_icon(ctrl_prefs_.backlog), "Log"},
+        {bind_icon(ctrl_prefs_.hide_ui), "UI"},
+        {bind_icon(ctrl_prefs_.auto_mode), auto_mode_ ? "AUTO*" : "Auto"},
         {ButtonIcon::LR, "Scene"},
-        {ButtonIcon::Circle, "Menu"},
+        {bind_icon(ctrl_prefs_.cancel), "Menu"},
     };
     ui_draw_prompt_bar_center(renderer_, kScreenW / 2, y + h / 2, items, idle, 8, 8);
 }
@@ -1894,18 +1909,20 @@ void VnEngine::render(float elapsed, bool paused) {
 
     // Top-right translucent status pill (scenario + Auto/Skip + Log)
     SoftText &st = soft_text();
-    const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
-    const Rgba pill_bg = pal.dark_bg ? Rgba{18, 20, 44, 188} : Rgba{252, 253, 255, 206};
-    const Rgba pill_out = pal.dark_bg ? Rgba{170, 168, 224, 145} : Rgba{120, 158, 224, 180};
-    const Rgba muted_c = pal.dark_bg ? Rgba{188, 186, 220, 255} : Rgba{94, 110, 148, 255};
-    const bool show_auto = (auto_mode_ && auto_delay > 0.f);
-    const int pw = (show_auto || skip_mode_) ? 166 : 124;
-    ui_fill_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_bg);
-    ui_stroke_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_out);
-    st.draw(kScreenW - pw, 9, current_scenario_, muted_c, 10, FontKind::Body);
-    if (skip_mode_) st.draw(kScreenW - 88, 9, "Skip", pal.accent, 10, FontKind::Body);
-    else if (show_auto) st.draw(kScreenW - 88, 9, "Auto", pal.accent, 10, FontKind::Body);
-    st.draw(kScreenW - 50, 9, "Log", pal.accent, 10, FontKind::Body);
+    if (textbox_prefs_.show_status_pill) {
+        const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
+        const Rgba pill_bg = pal.dark_bg ? Rgba{18, 20, 44, 188} : Rgba{252, 253, 255, 206};
+        const Rgba pill_out = pal.dark_bg ? Rgba{170, 168, 224, 145} : Rgba{120, 158, 224, 180};
+        const Rgba muted_c = pal.dark_bg ? Rgba{188, 186, 220, 255} : Rgba{94, 110, 148, 255};
+        const bool show_auto = (auto_mode_ && auto_delay > 0.f);
+        const int pw = (show_auto || skip_mode_) ? 166 : 124;
+        ui_fill_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_bg);
+        ui_stroke_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_out);
+        st.draw(kScreenW - pw, 9, current_scenario_, muted_c, 10, FontKind::Body);
+        if (skip_mode_) st.draw(kScreenW - 88, 9, "Skip", pal.accent, 10, FontKind::Body);
+        else if (show_auto) st.draw(kScreenW - 88, 9, "Auto", pal.accent, 10, FontKind::Body);
+        st.draw(kScreenW - 50, 9, "Log", pal.accent, 10, FontKind::Body);
+    }
 
     // Soft floating toast notification (Q.Save / Q.Load / Rollback / Skip stop)
     if (!toast_msg_.empty() && elapsed < toast_until_) {
