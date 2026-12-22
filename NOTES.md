@@ -62,4 +62,9 @@
     - **Historial de diálogo (Backlog)**: hasta 40 líneas, se abre/cierra con **`Cuadrado`** (`S` en PC) y se desplaza con `Arriba`/`Abajo`.
     - **Prólogo real**: juego nuevo arranca en `00_z000` (activa bandera `151` y global `1`).
   - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (`-Wall -Wextra`, 0 warnings), `PPSSPPHeadless` limpio y test de VM (`00_z000` → `00_z005`: bandera `151` activa, menú de elección alcanzado en el paso 99, rama 2 ejecutada, backlog lleno en 40 líneas).
+- **Auditoría visual de gameplay y correcciones críticas (`v0.4.1`, 2026-12-21)**:
+  - `tools/tlg2png.c`: corregido el intercambio **R/B** en los 16 filtros de correlación de color TLG6 (`PROTO(B, G, R, A)` vs `DO_CHROMA_DECODE(N, R, G, B)`) y corregida la lectura del bloque parcial derecho (`width % 8 != 0`) usando `start = fraction * (yy - y)`. Reconvertidas las **1,222** imágenes (`339` BG/CG + `883` sprites) en `20.6 s` con colores verdaderos y bordes limpios (alfa `corners=[0,0,0,0]`).
+  - `tools/kag_compile.py`: `ATTR_RE` ya no corta valores sin comillas en espacios de ancho completo (`\u3000`), así que las opciones de `@AddSelect` ahora conservan el texto completo (`"Knock on the door."`, `"Leave her alone for now."`).
+  - `src/vn_engine.cpp`: el texto de ayuda `"Up/Dn: Choose   X: Confirm"` en elecciones ahora permanece siempre visible.
+  - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (0 warnings) y 5 capturas de gameplay (`00_z001` diálogo, `Backlog`, elecciones en `Night Rabbit` y `Sora Sky 8-Bit`).
 - Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y probar en PSP real / preparar release.

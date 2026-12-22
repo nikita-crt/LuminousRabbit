@@ -724,6 +724,7 @@ void VnEngine::step_scenario(int delta) {
 }
 
 void VnEngine::render_choices(float elapsed) const {
+    (void)elapsed;
     if (pending_choices_.empty()) return;
     const int count = static_cast<int>(pending_choices_.size());
     const int bw = 380;
@@ -753,9 +754,7 @@ void VnEngine::render_choices(float elapsed) const {
         else draw_str(renderer_, tx, y + 12, lbl, 248, 251, 255);
     }
 
-    if (std::sin(elapsed * 5.0f) > -0.2f) {
-        draw_str(renderer_, x + 8, start_y + total_h + 10, "Up/Dn: Choose   X: Confirm", 255, 255, 255);
-    }
+    draw_str(renderer_, x + 8, start_y + total_h + 10, "Up/Dn: Choose   X: Confirm", 255, 255, 255);
 }
 
 void VnEngine::render_backlog() const {

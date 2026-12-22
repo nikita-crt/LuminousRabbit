@@ -45,7 +45,7 @@ OP_IF = 20           # args: [expr, false_target_pc]
 OP_JUMP = 21         # args: [target_pc]
 OP_FLASH = 22        # args: [color, time]
 
-ATTR_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s]+))')
+ATTR_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\x20\t\r\n]+))')
 
 
 def read_text(path: Path) -> str:

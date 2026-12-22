@@ -210,28 +210,28 @@ static void do_line(uint32_t *prevline, uint32_t *curline, int width, int start_
         int use_med = (f & 1) == 0;
         int code = f >> 1;
 
-        /* Colour correlation filter per block (exact TVPGL TLG6 mapping) */
+        /* Colour correlation filter per block (exact TVPGL TLG6 mapping: arg1->B[0:7], arg2->G[8:15], arg3->R[16:23]) */
         #define APPLY_PIX(dst_expr, v_in) do { \
             uint32_t _t = (v_in); \
             uint8_t _ib = (uint8_t)_t, _ig = (uint8_t)(_t >> 8), _ir = (uint8_t)(_t >> 16), _a = (uint8_t)(_t >> 24); \
             uint8_t _b = _ib, _g = _ig, _r = _ir; \
             switch (code) { \
-            case 0:  _r = _ib;                 _g = _ig;                 _b = _ir;                 break; \
-            case 1:  _r = _ib+_ig;             _g = _ig;                 _b = _ir+_ig;             break; \
-            case 2:  _r = _ib;                 _g = _ig+_ib;             _b = _ir+_ib+_ig;         break; \
-            case 3:  _r = _ib+_ir+_ig;         _g = _ig+_ir;             _b = _ir;                 break; \
-            case 4:  _r = _ib+_ir;             _g = _ig+_ib+_ir;         _b = _ir+_ib+_ir+_ig;     break; \
-            case 5:  _r = _ib+_ir;             _g = _ig+_ib+_ir;         _b = _ir;                 break; \
-            case 6:  _r = _ib+_ig;             _g = _ig;                 _b = _ir;                 break; \
-            case 7:  _r = _ib;                 _g = _ig+_ib;             _b = _ir;                 break; \
-            case 8:  _r = _ib;                 _g = _ig;                 _b = _ir+_ig;             break; \
-            case 9:  _r = _ib+_ig+_ir+_ib;     _g = _ig+_ir+_ib;         _b = _ir+_ib;             break; \
-            case 10: _r = _ib+_ir;             _g = _ig+_ir;             _b = _ir;                 break; \
-            case 11: _r = _ib;                 _g = _ig+_ib;             _b = _ir+_ib;             break; \
-            case 12: _r = _ib;                 _g = _ig+_ir+_ib;         _b = _ir+_ib;             break; \
-            case 13: _r = _ib+_ig;             _g = _ig+_ir+_ib+_ig;     _b = _ir+_ib+_ig;         break; \
-            case 14: _r = _ib+_ig+_ir;         _g = _ig+_ir;             _b = _ir+_ib+_ig+_ir;     break; \
-            case 15: _r = _ib;                 _g = _ig+(_ib<<1);        _b = _ir+(_ib<<1);        break; \
+            case 0:  _b = _ib;                 _g = _ig;                 _r = _ir;                 break; \
+            case 1:  _b = _ib+_ig;             _g = _ig;                 _r = _ir+_ig;             break; \
+            case 2:  _b = _ib;                 _g = _ig+_ib;             _r = _ir+_ib+_ig;         break; \
+            case 3:  _b = _ib+_ir+_ig;         _g = _ig+_ir;             _r = _ir;                 break; \
+            case 4:  _b = _ib+_ir;             _g = _ig+_ib+_ir;         _r = _ir+_ib+_ir+_ig;     break; \
+            case 5:  _b = _ib+_ir;             _g = _ig+_ib+_ir;         _r = _ir;                 break; \
+            case 6:  _b = _ib+_ig;             _g = _ig;                 _r = _ir;                 break; \
+            case 7:  _b = _ib;                 _g = _ig+_ib;             _r = _ir;                 break; \
+            case 8:  _b = _ib;                 _g = _ig;                 _r = _ir+_ig;             break; \
+            case 9:  _b = _ib+_ig+_ir+_ib;     _g = _ig+_ir+_ib;         _r = _ir+_ib;             break; \
+            case 10: _b = _ib+_ir;             _g = _ig+_ir;             _r = _ir;                 break; \
+            case 11: _b = _ib;                 _g = _ig+_ib;             _r = _ir+_ib;             break; \
+            case 12: _b = _ib;                 _g = _ig+_ir+_ib;         _r = _ir+_ib;             break; \
+            case 13: _b = _ib+_ig;             _g = _ig+_ir+_ib+_ig;     _r = _ir+_ib+_ig;         break; \
+            case 14: _b = _ib+_ig+_ir;         _g = _ig+_ir;             _r = _ir+_ib+_ig+_ir;     break; \
+            case 15: _b = _ib;                 _g = _ig+(_ib<<1);        _r = _ir+(_ib<<1);        break; \
             } \
             uint32_t _d = (uint32_t)_b | ((uint32_t)_g << 8) | ((uint32_t)_r << 16) | ((uint32_t)_a << 24); \
             uint32_t _u = *prevline; \
@@ -393,14 +393,18 @@ static int decode_tlg6(const uint8_t *data, size_t size, int *out_w, int *out_h,
             uint32_t *curline = (uint32_t *)(rgba + (size_t)yy * (size_t)width * 4);
             int dir = (yy & 1) ^ 1;
             int oddskip = ((ylim - yy - 1) - (yy - y));
-            if (width % TLG6_W_BLOCK_SIZE) {
-                do_line(prevline, curline, width, 0, x_block_count, filtertypes + ft_idx, skipbytes,
-                        pixelbuf + (yy - y) * TLG6_W_BLOCK_SIZE, colors == 3 ? 0xFF000000u : 0x00000000u,
-                        oddskip, dir);
-            } else {
-                do_line(prevline, curline, width, 0, x_block_count, filtertypes + ft_idx, skipbytes,
-                        pixelbuf + (yy - y) * TLG6_W_BLOCK_SIZE, colors == 3 ? 0xFF000000u : 0x00000000u,
-                        oddskip, dir);
+            uint32_t init_p = (colors == 3) ? 0xFF000000u : 0x00000000u;
+            if (main_count) {
+                int start = ((width < TLG6_W_BLOCK_SIZE) ? width : TLG6_W_BLOCK_SIZE) * (yy - y);
+                do_line(prevline, curline, width, 0, main_count, filtertypes + ft_idx, skipbytes,
+                        pixelbuf + start, init_p, oddskip, dir);
+            }
+            if (main_count != x_block_count) {
+                int ww = fraction;
+                if (ww > TLG6_W_BLOCK_SIZE) ww = TLG6_W_BLOCK_SIZE;
+                int start = ww * (yy - y);
+                do_line(prevline, curline, width, main_count, x_block_count, filtertypes + ft_idx, skipbytes,
+                        pixelbuf + start, init_p, oddskip, dir);
             }
             prevline = curline;
         }
