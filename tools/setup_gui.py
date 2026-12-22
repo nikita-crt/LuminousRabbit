@@ -292,25 +292,25 @@ def run_conversion(
         check_cancel()
 
         if include_voices and status.get("voice.xp3"):
+            import pack_pak
+
             voice_p = game_dir / "voice.xp3"
-            voice_out = staged_data / "voice"
-            voice_out.mkdir(parents=True, exist_ok=True)
-            entries = [e for e in xp3_extract.open_xp3(voice_p) if Path(e.name).suffix.lower() == ".ogg"]
-            total = max(1, len(entries))
-            progress(0.50, f"Extracting {total:,} voice lines locally...")
-            # Skip already-present voices on destination so re-runs are near-instant.
-            existing_dst = data_out / "voice"
-            with voice_p.open("rb", buffering=4 * 1024 * 1024) as fp:
-                for i, entry in enumerate(entries, 1):
-                    if i % 500 == 0 or i == total:
-                        check_cancel()
-                        frac = 0.50 + 0.18 * (i / total)
-                        progress(frac, f"Extracting voices locally ({i:,} / {total:,})...")
-                    fname = f"{Path(entry.name).stem.lower()}.ogg"
-                    if (existing_dst / fname).is_file() and (existing_dst / fname).stat().st_size > 0:
-                        continue
-                    (voice_out / fname).write_bytes(xp3_extract.read_entry(fp, entry))
-            log(f"Voices staged: {len(entries):,} .ogg files")
+            staged_pak = staged_data / "voice.pak"
+            dst_pak = data_out / "voice.pak"
+            if dst_pak.is_file() and dst_pak.stat().st_size > 100 * 1024 * 1024:
+                log("voice.pak already exists in output folder — skipping repack!")
+            else:
+                progress(0.50, "Packing 17,555 voices into a single voice.pak...")
+                count, nbytes = pack_pak.pack_voice_xp3_to_pak(
+                    voice_p,
+                    staged_pak,
+                    progress=lambda i, total: progress(
+                        0.50 + 0.18 * (i / max(1, total)),
+                        f"Packing voices into voice.pak ({i:,} / {total:,})...",
+                    ),
+                    check_cancel=check_cancel,
+                )
+                log(f"Packed {count:,} voices into ONE file: voice.pak ({nbytes / (1024 * 1024):.1f} MB)")
         elif include_voices:
             log("Note: voice.xp3 not found — skipped voices.")
 
@@ -524,7 +524,7 @@ def launch_gui() -> int:
 
     opts = tk.Frame(card, bg=CARD)
     opts.pack(fill="x", pady=(12, 6), **pad)
-    tk.Checkbutton(opts, text="Include full voice acting (17,555 lines · ~944 MB)", variable=voices_var, bg=CARD, fg=TEXT, activebackground=CARD, font=("Segoe UI", 9)).pack(anchor="w")
+    tk.Checkbutton(opts, text="Include full voice acting (packed single voice.pak · ~944 MB · fast USB copy!)", variable=voices_var, bg=CARD, fg=TEXT, activebackground=CARD, font=("Segoe UI", 9)).pack(anchor="w")
     ffmpeg_note = "ffmpeg detected" if find_ffmpeg() else "optional — requires ffmpeg"
     tk.Checkbutton(opts, text=f"Include opening movies (~29 MB · {ffmpeg_note})", variable=movies_var, bg=CARD, fg=TEXT, activebackground=CARD, font=("Segoe UI", 9)).pack(anchor="w", pady=(2, 0))
 

@@ -251,6 +251,7 @@ VnEngine::VnEngine(SDL_Renderer *renderer, const std::string &data_dir)
         audio_ready_ = true;
         Mix_AllocateChannels(4);
     }
+    voice_pak_.open(data_dir_ + "/voice.pak");
     std::ifstream order(data_dir_ + "/scripts/order.txt");
     for (std::string line; std::getline(order, line);) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
@@ -717,8 +718,16 @@ void VnEngine::stop_env_se() {
 
 void VnEngine::play_voice(const std::string &name) {
     if (!audio_ready_ || name.empty() || skip_mode_) return;
-    const std::string path = data_dir_ + "/voice/" + lower_str(name) + ".ogg";
-    Mix_Chunk *chunk = Mix_LoadWAV(path.c_str());
+    const std::string key = lower_str(name);
+    Mix_Chunk *chunk = nullptr;
+    if (voice_pak_.is_open() && voice_pak_.read(key, voice_buf_)) {
+        SDL_RWops *rw = SDL_RWFromConstMem(voice_buf_.data(), static_cast<int>(voice_buf_.size()));
+        if (rw != nullptr) chunk = Mix_LoadWAV_RW(rw, 1);
+    }
+    if (chunk == nullptr) {
+        const std::string path = data_dir_ + "/voice/" + key + ".ogg";
+        chunk = Mix_LoadWAV(path.c_str());
+    }
     if (chunk == nullptr) return;
     if (voice_chunk_ != nullptr) {
         Mix_HaltChannel(kChVoice);

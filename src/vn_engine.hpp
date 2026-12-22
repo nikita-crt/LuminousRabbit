@@ -10,6 +10,7 @@
 //   - Interactive Backlog (jump back to snapshot / replay voice)
 //   - Persistent read-line %, seen CGs, visited scenarios, and total playtime
 
+#include "pak_archive.hpp"
 #include "theme.hpp"
 
 #include <SDL2/SDL.h>
@@ -293,6 +294,8 @@ private:
 
     // Audio mixer (BGM music, ch0=SFX, ch1=Voice, ch2=EnvSE ambient loop)
     bool audio_ready_{};
+    PakArchive voice_pak_;
+    std::vector<std::uint8_t> voice_buf_;
     Mix_Music *bgm_{};
     std::string bgm_name_;
     Mix_Chunk *se_{};
