@@ -9,7 +9,7 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/ni
 
 ![Platform](https://img.shields.io/badge/platform-PSP%20%7C%20PPSSPP%20%7C%20Linux-informational)
 ![Language](https://img.shields.io/badge/engine-C%20%2F%20C%2B%2B%20%28pspdev%29-00599C)
-![Version](https://img.shields.io/badge/version-v0.9.0-blue)
+![Version](https://img.shields.io/badge/version-v1.0.0-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -30,7 +30,7 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/ni
 2. **Native PSP / PC Engine & Launcher (`src/`)** — Built with `pspdev` + `SDL2` (`SDL2_ttf`, `SDL2_image`, `SDL2_mixer`):
    - **Soft late-2000s anime VN / lolita summer UI** with 4 embedded open-source fonts (`Open Sans`, `Vera Serif`, `Open Sans Light`, `Open Sans Italic`) and two themes (**`Sora Summer`** & **`Twilight Lace`**).
    - **Full Visual Novel Runtime**: crossfades, sprite fade-ins, `@Move` / `@Leave` / `@MoveCamera` / `@Flash` / `@Tone`, real `@if` / `@elsif` / `@else` branching, `@AddSelect` choices, persistent global flags, BGM, SFX, ambient loops (`@PlayEnvSe`), and full **voice acting**.
-   - **Modern VN Features (`v0.9.0`)**:
+   - **Modern VN Features (`v1.0.0`)**:
      - **36 Save Slots** (6 pages × 6) with **BG thumbnails**, timestamps, and playtime
      - **Quick Save / Quick Load**, **Auto Mode**, **Skip Mode** (`Skip Read Only`), and **32-step Rollback**
      - **Interactive Backlog** (jump back to snapshot or replay voice)
@@ -133,7 +133,7 @@ cmake --build build
 - [x] Audio playback (BGM, SFX, ambient loops, **all 17,555 voice lines**) & opening movie player
 - [x] Soft late-2000s anime VN UI (`SDL2_ttf`), 2 themes, original config options, remappable controls & 13 modern VN features
 - [x] Replace provisional logo with the author's hand-drawn artwork
-- [ ] Publish `v1.0.0` release on GitHub (`EBOOT.PBP` only, zero game assets)
+- [x] Publish `v1.0.0` release on GitHub (`EBOOT.PBP` + Windows GUI bundle, zero game assets)
 
 ## Credits
 
