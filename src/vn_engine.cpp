@@ -1583,22 +1583,27 @@ void VnEngine::render_backlog() const {
 }
 
 void VnEngine::render_quick_bar(const UiTheme &theme) const {
-    SoftText &st = soft_text();
     const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
-    const Rgba bg = pal.dark_bg ? Rgba{18, 22, 46, 180} : Rgba{252, 253, 255, 200};
-    const Rgba out = pal.dark_bg ? Rgba{160, 162, 220, 140} : Rgba{112, 152, 218, 175};
-    const Rgba idle = pal.dark_bg ? Rgba{198, 200, 232, 230} : Rgba{68, 86, 126, 230};
-    const int w = 324, h = 14;
+    const Rgba bg = pal.dark_bg ? Rgba{16, 20, 44, 212} : Rgba{250, 252, 255, 224};
+    const Rgba out = pal.dark_bg ? Rgba{160, 162, 220, 175} : Rgba{106, 148, 216, 195};
+    const Rgba idle = pal.dark_bg ? Rgba{236, 238, 252, 248} : Rgba{40, 56, 94, 248};
+    const int w = 456, h = 15;
     const int x = (kScreenW - w) / 2;
-    const int y = kScreenH - 14;
+    const int y = kScreenH - 15;
     ui_fill_round_rect(renderer_, x, y, w, h, 7, bg);
     ui_stroke_round_rect(renderer_, x, y, w, h, 7, out);
-    const char *auto_s = auto_mode_ ? "AUTO*" : "Auto";
-    const char *skip_s = skip_mode_ ? "SKIP*" : "Skip";
-    st.draw(x + 16, y + 1, "QS   QL   Back", idle, 9, FontKind::Body);
-    st.draw(x + 100, y + 1, auto_s, auto_mode_ ? pal.accent : idle, 9, FontKind::Body);
-    st.draw(x + 144, y + 1, skip_s, skip_mode_ ? pal.accent : idle, 9, FontKind::Body);
-    st.draw(x + 188, y + 1, "Log   Voice   Pause", idle, 9, FontKind::Body);
+
+    // Compact icon legend so every control is unmistakable at a glance!
+    std::vector<PromptItem> items = {
+        {ButtonIcon::Arrows, "Back/Skip"},
+        {ButtonIcon::Dpad, "Voice"},
+        {ButtonIcon::Square, "Log"},
+        {ButtonIcon::Triangle, "UI"},
+        {ButtonIcon::Start, auto_mode_ ? "AUTO*" : "Auto"},
+        {ButtonIcon::LR, "Scene"},
+        {ButtonIcon::Circle, "Menu"},
+    };
+    ui_draw_prompt_bar_center(renderer_, kScreenW / 2, y + h / 2, items, idle, 8, 8);
 }
 
 void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPrefs &prefs,
@@ -1645,18 +1650,29 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
                        pal.speaker_text, soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, std::max(10, font_sz - 1),
                        body_kind);
     } else {
+        // Render each full line ONCE to a single texture and clip horizontally for typewriter reveal!
+        // Zero per-character TTF rasterization, zero cache thrash, zero flicker on PSP!
         const auto lines = st.wrap_px(text, bw - pad_x * 2, font_sz, body_kind);
         std::size_t budget = visible_chars;
         for (int i = 0; i < static_cast<int>(lines.size()) && i < max_lines; ++i) {
             if (budget == 0) break;
             const std::string &full_line = lines[static_cast<std::size_t>(i)];
-            const std::string shown = (budget >= full_line.size()) ? full_line : full_line.substr(0, budget);
-            if (budget < full_line.size()) budget = 0;
-            else budget -= full_line.size();
-            if (soft_shadow) {
-                st.draw_shadow(bx + pad_x, by + pad_y + i * line_h, shown, line_color, txt_shadow, font_sz, body_kind);
+            const int ly = by + pad_y + i * line_h;
+            if (budget >= full_line.size()) {
+                budget -= full_line.size();
+                if (soft_shadow) st.draw_shadow(bx + pad_x, ly, full_line, line_color, txt_shadow, font_sz, body_kind);
+                else st.draw(bx + pad_x, ly, full_line, line_color, font_sz, body_kind);
             } else {
-                st.draw(bx + pad_x, by + pad_y + i * line_h, shown, line_color, font_sz, body_kind);
+                const int clip_w = st.measure_width(full_line.substr(0, budget), font_sz, body_kind);
+                if (clip_w > 0) {
+                    if (soft_shadow) {
+                        st.draw_shadow_clipped(bx + pad_x, ly, full_line, line_color, txt_shadow, clip_w, font_sz,
+                                               body_kind);
+                    } else {
+                        st.draw_clipped(bx + pad_x, ly, full_line, line_color, clip_w, font_sz, body_kind);
+                    }
+                }
+                budget = 0;
             }
         }
     }
@@ -1798,7 +1814,7 @@ void VnEngine::render(float elapsed) {
     if (waiting_ && !line_fully_shown_ && cps > 0.f) {
         if (line_start_elapsed_ < 0.f) line_start_elapsed_ = elapsed;
         const float dt = std::max(0.f, elapsed - line_start_elapsed_);
-        const std::size_t calc = static_cast<std::size_t>(dt * cps);
+        const std::size_t calc = std::max<std::size_t>(1u, static_cast<std::size_t>(dt * cps));
         if (calc >= line_.size()) {
             line_fully_shown_ = true;
             line_done_elapsed_ = elapsed;

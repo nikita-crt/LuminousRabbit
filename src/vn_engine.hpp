@@ -108,6 +108,7 @@ public:
     [[nodiscard]] std::size_t scenario_count() const { return scenarios_.size(); }
     [[nodiscard]] const std::vector<std::string> &scenarios() const { return scenarios_; }
     [[nodiscard]] const std::string &current_scenario() const { return current_scenario_; }
+    [[nodiscard]] const std::string &current_bg_name() const { return bg_name_; }
     [[nodiscard]] bool audio_ready() const { return audio_ready_; }
 
     [[nodiscard]] bool choosing() const { return choosing_; }

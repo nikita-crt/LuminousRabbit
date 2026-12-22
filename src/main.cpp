@@ -23,6 +23,12 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+
 #ifdef __PSP__
 #include <pspctrl.h>
 #include <pspkernel.h>
@@ -33,7 +39,58 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.6.2";
+constexpr const char *kVersion = "1.7.0";
+
+void make_dir_simple(const std::string &path) {
+#ifdef _WIN32
+    _mkdir(path.c_str());
+#else
+    mkdir(path.c_str(), 0755);
+#endif
+}
+
+bool copy_file_binary(const std::string &src_path, const std::string &dst_path) {
+    std::ifstream in(src_path, std::ios::binary);
+    if (!in) return false;
+    std::ofstream out(dst_path, std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    char buf[16384];
+    while (in) {
+        in.read(buf, sizeof buf);
+        const std::streamsize n = in.gcount();
+        if (n > 0) out.write(buf, n);
+    }
+    return static_cast<bool>(out);
+}
+
+// Saves a CG/BG (native 480x272) into Collection AND on PSP into ms0:/PICTURE/ & ms0:/PSP/PHOTO/
+// so it can be viewed in XMB Photos and set straight as a PSP wallpaper!
+bool save_cg_to_collection_and_photos(const std::string &data_dir, const std::string &collection_dir,
+                                      const std::string &cg_stem, bool is_char, std::string &out_msg) {
+    if (cg_stem.empty() || cg_stem == "black" || cg_stem == "white" || cg_stem.find(',') != std::string::npos) {
+        out_msg = "No CG to save here";
+        return false;
+    }
+    const std::string src = data_dir + (is_char ? "/char/" : "/bg/") + cg_stem + ".png";
+    make_dir_simple(collection_dir);
+    const bool ok_col = copy_file_binary(src, collection_dir + "/" + cg_stem + ".png");
+    if (!ok_col) {
+        out_msg = "Failed to save " + cg_stem;
+        return false;
+    }
+#ifdef __PSP__
+    make_dir_simple("ms0:/PICTURE");
+    make_dir_simple("ms0:/PSP/PHOTO");
+    const bool ok_pic = copy_file_binary(src, "ms0:/PICTURE/" + cg_stem + ".png");
+    const bool ok_pho = copy_file_binary(src, "ms0:/PSP/PHOTO/" + cg_stem + ".png");
+    if (ok_pic || ok_pho) {
+        out_msg = "Saved to Collection & PSP Photos!";
+        return true;
+    }
+#endif
+    out_msg = "Saved to collection/" + cg_stem + ".png!";
+    return true;
+}
 
 enum class GalleryCat {
     AllCg = 0,
@@ -81,29 +138,32 @@ std::vector<lr::MuseumEntry> filter_gallery(const lr::Museum &museum, const lr::
 
 struct MoviePrefetchJob {
     std::string path;
-    std::vector<std::uint8_t> *out_bytes{};
+    std::vector<std::uint8_t> *out_pixels{};
+    int *out_w{};
+    int *out_h{};
     int *out_frame{};
     int target_frame{};
+    std::uint32_t tex_fmt{};
     SDL_mutex *mtx{};
 };
 
 int SDLCALL movie_prefetch_worker(void *arg) {
     MoviePrefetchJob *job = static_cast<MoviePrefetchJob *>(arg);
-    std::ifstream in(job->path, std::ios::binary | std::ios::ate);
-    std::vector<std::uint8_t> buf;
-    if (in) {
-        const std::streamsize sz = in.tellg();
-        if (sz > 0 && sz < 2 * 1024 * 1024) {
-            buf.resize(static_cast<std::size_t>(sz));
-            in.seekg(0);
-            if (!in.read(reinterpret_cast<char *>(buf.data()), sz)) buf.clear();
+    SDL_Surface *surf = IMG_Load(job->path.c_str());
+    if (surf != nullptr) {
+        const int bpp = SDL_BYTESPERPIXEL(job->tex_fmt);
+        const int pitch = surf->w * bpp;
+        std::vector<std::uint8_t> pix(static_cast<std::size_t>(pitch) * static_cast<std::size_t>(surf->h));
+        if (SDL_ConvertPixels(surf->w, surf->h, surf->format->format, surf->pixels, surf->pitch,
+                              job->tex_fmt, pix.data(), pitch) == 0) {
+            SDL_LockMutex(job->mtx);
+            *job->out_pixels = std::move(pix);
+            *job->out_w = surf->w;
+            *job->out_h = surf->h;
+            *job->out_frame = job->target_frame;
+            SDL_UnlockMutex(job->mtx);
         }
-    }
-    if (!buf.empty()) {
-        SDL_LockMutex(job->mtx);
-        *job->out_bytes = std::move(buf);
-        *job->out_frame = job->target_frame;
-        SDL_UnlockMutex(job->mtx);
+        SDL_FreeSurface(surf);
     }
     delete job;
     return 0;
@@ -687,8 +747,9 @@ void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::v
     prompts.push_back({lr::ButtonIcon::Dpad, "Browse"});
     prompts.push_back({lr::ButtonIcon::Triangle, "UI"});
     if (can_jump_scene) prompts.push_back({lr::ButtonIcon::Square, "Scene"});
+    prompts.push_back({lr::ButtonIcon::Start, "Save"});
     prompts.push_back({lr::ButtonIcon::Circle, "Close"});
-    lr::ui_draw_prompt_bar(r, 168, kScreenH - 11, prompts, {246, 248, 255, 255}, 9, 8);
+    lr::ui_draw_prompt_bar(r, 128, kScreenH - 11, prompts, {246, 248, 255, 255}, 9, 7);
 }
 
 void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
@@ -853,11 +914,15 @@ int main(int argc, char **argv) {
     SDL_Texture *movie_tex = nullptr;
     int movie_tex_w = 0;
     int movie_tex_h = 0;
+    std::uint32_t movie_tex_fmt = SDL_PIXELFORMAT_RGB565;  // 2 bytes/px = 2x faster PSP upload!
     SDL_mutex *movie_mtx = SDL_CreateMutex();
     SDL_Thread *movie_thread = nullptr;
-    std::vector<std::uint8_t> movie_next_bytes;
+    std::vector<std::uint8_t> movie_next_pixels;
+    int movie_next_w = 0;
+    int movie_next_h = 0;
     int movie_next_frame = -1;
     Mix_Music *movie_audio = nullptr;
+    Screen movie_return_screen = Screen::Room;
     Screen save_return_screen = Screen::Main;
     Screen settings_return_screen = Screen::Main;
     Screen flow_return_screen = Screen::Museum;
@@ -883,12 +948,14 @@ int main(int argc, char **argv) {
         }
         movie_tex_w = 0;
         movie_tex_h = 0;
-        movie_next_bytes.clear();
+        movie_next_pixels.clear();
+        movie_next_w = 0;
+        movie_next_h = 0;
         movie_next_frame = -1;
         active_movie_idx = -1;
         movie_last_frame = -1;
     };
-    auto start_movie = [&](int idx) {
+    auto start_movie = [&](int idx, Screen return_to = Screen::Room) {
         if (idx < 0 || idx >= static_cast<int>(movies.size())) return false;
         vn.stop_audio();
         vn.release_vram();
@@ -897,6 +964,7 @@ int main(int argc, char **argv) {
         lr::soft_text().clear_cache();
         stop_movie();
         active_movie_idx = idx;
+        movie_return_screen = return_to;
         movie_last_frame = -1;
         const std::string audio_path = movies[static_cast<std::size_t>(idx)].dir + "/audio.ogg";
         movie_audio = Mix_LoadMUS(audio_path.c_str());
@@ -970,20 +1038,23 @@ int main(int argc, char **argv) {
         const float elapsed = static_cast<float>(SDL_GetTicks() - start_ticks) / 1000.f;
 
         if (screen == Screen::Main) {
-            constexpr int kMainRows = 5;
-            if (pressed & kBtnUp) main_sel = (main_sel + kMainRows - 1) % kMainRows;
-            if (pressed & kBtnDown) main_sel = (main_sel + 1) % kMainRows;
+            const bool has_opening = !movies.empty();
+            const int main_rows = has_opening ? 6 : 5;
+            main_sel = main_sel % main_rows;
+            if (pressed & kBtnUp) main_sel = (main_sel + main_rows - 1) % main_rows;
+            if (pressed & kBtnDown) main_sel = (main_sel + 1) % main_rows;
             if (pressed & kBtnStart) {
                 museum.refresh();
                 switch_screen(Screen::Museum);
             }
             if (pressed & act_ok) {
-                if (main_sel == 0) {
+                const int logical_sel = (!has_opening && main_sel >= 2) ? (main_sel + 1) : main_sel;
+                if (logical_sel == 0) {
                     vn.stop_audio();
                     vn.restore_vram();
                     if (vn.has_data() && vn.start(true)) switch_screen(Screen::Playing);
                     else switch_screen(Screen::PlayNotice);
-                } else if (main_sel == 1) {
+                } else if (logical_sel == 1) {
                     if (vn.has_data()) {
                         save_mode = false;
                         save_return_screen = Screen::Main;
@@ -993,10 +1064,17 @@ int main(int argc, char **argv) {
                     } else {
                         switch_screen(Screen::PlayNotice);
                     }
-                } else if (main_sel == 2) {
+                } else if (logical_sel == 2) {
+                    // Launch Opening Movie ("yosuga" preferred, else first converted movie).
+                    int op_idx = 0;
+                    for (int m = 0; m < static_cast<int>(movies.size()); ++m) {
+                        if (movies[static_cast<std::size_t>(m)].id == "yosuga") { op_idx = m; break; }
+                    }
+                    start_movie(op_idx, Screen::Main);
+                } else if (logical_sel == 3) {
                     museum.refresh();
                     switch_screen(Screen::Museum);
-                } else if (main_sel == 3) {
+                } else if (logical_sel == 4) {
                     settings_return_screen = Screen::Main;
                     switch_screen(Screen::Settings);
                 } else {
@@ -1041,8 +1119,8 @@ int main(int argc, char **argv) {
             const int pcol = pause_sel % 2;
             const int prow = pause_sel / 2;
             if (pressed & (kBtnLeft | kBtnRight)) pause_sel = prow * 2 + (pcol ^ 1);
-            if (pressed & kBtnUp) pause_sel = ((prow + 4) % 5) * 2 + pcol;
-            if (pressed & kBtnDown) pause_sel = ((prow + 1) % 5) * 2 + pcol;
+            if (pressed & kBtnUp) pause_sel = ((prow + 5) % 6) * 2 + pcol;
+            if (pressed & kBtnDown) pause_sel = ((prow + 1) % 6) * 2 + pcol;
             if (pressed & act_back) screen = Screen::Playing;
             if (pressed & act_ok) {
                 if (pause_sel == 0) {
@@ -1076,8 +1154,16 @@ int main(int argc, char **argv) {
                     flow_return_screen = Screen::PauseMenu;
                     screen = Screen::Flowchart;
                 } else if (pause_sel == 8) {
+                    std::string msg;
+                    save_cg_to_collection_and_photos(data_dir, collection_dir, vn.current_bg_name(), false, msg);
+                    vn.show_toast(msg, 2.2f);
+                    screen = Screen::Playing;
+                } else if (pause_sel == 9) {
                     settings_return_screen = Screen::PauseMenu;
                     screen = Screen::Settings;
+                } else if (pause_sel == 10) {
+                    vn.toggle_ui();
+                    screen = Screen::Playing;
                 } else {
                     vn.save_progress();
                     vn.stop_audio();
@@ -1112,7 +1198,7 @@ int main(int argc, char **argv) {
         } else if (screen == Screen::MoviePlayer) {
             if (pressed & (act_back | act_ok | kBtnStart)) {
                 stop_movie();
-                screen = Screen::Room;
+                screen = movie_return_screen;
             }
         } else if (screen == Screen::SaveLoad) {
             constexpr int kPerPage = 6;
@@ -1196,6 +1282,14 @@ int main(int argc, char **argv) {
                     if (pressed & kBtnL) sel = (sel + n - 10) % n;
                     if (pressed & kBtnR) sel = (sel + 10) % n;
                     if (pressed & kBtnTriangle) zoom_hide_hud = !zoom_hide_hud;
+                    if (pressed & kBtnStart) {
+                        const auto &entry = gallery_items[static_cast<std::size_t>(std::max(0, std::min(sel, n - 1)))];
+                        const bool is_chr = (museum_sel == kRoomGallery && gallery_cat == GalleryCat::Sprites);
+                        std::string msg;
+                        save_cg_to_collection_and_photos(data_dir, collection_dir, entry.name, is_chr, msg);
+                        gallery_toast = msg;
+                        gallery_toast_until = elapsed + 2.2f;
+                    }
                     if (can_jump && (pressed & kBtnSquare)) {
                         const std::string target_cg = gallery_items[static_cast<std::size_t>(std::max(0, std::min(sel, n - 1)))].name;
                         // Free ALL museum/grid/font VRAM BEFORE loading scene textures!
@@ -1230,12 +1324,14 @@ int main(int argc, char **argv) {
                     switch_room(1);
                 } else if (museum_sel == kRoomHistory) {
                     if (!movies.empty()) {
-                        if (pressed & kBtnUp) movie_sel = (movie_sel + static_cast<int>(movies.size()) - 1) % static_cast<int>(movies.size());
-                        if (pressed & kBtnDown) movie_sel = (movie_sel + 1) % static_cast<int>(movies.size());
-                        if (pressed & act_ok) start_movie(movie_sel);
+                        // Movie buttons are side-by-side: Left/Right selects movies (L/R switches rooms).
+                        if (pressed & kBtnLeft) movie_sel = (movie_sel + static_cast<int>(movies.size()) - 1) % static_cast<int>(movies.size());
+                        if (pressed & kBtnRight) movie_sel = (movie_sel + 1) % static_cast<int>(movies.size());
+                        if (pressed & act_ok) start_movie(movie_sel, Screen::Room);
+                    } else {
+                        if (pressed & kBtnLeft) switch_room(-1);
+                        if (pressed & kBtnRight) switch_room(1);
                     }
-                    if (pressed & kBtnLeft) switch_room(-1);
-                    if (pressed & kBtnRight) switch_room(1);
                 } else if (museum_sel == kRoomScripts) {
                     if (pressed & act_ok) {
                         flow_return_screen = Screen::Room;
@@ -1437,16 +1533,18 @@ int main(int argc, char **argv) {
             st.draw_center(240, 51, meta_pill, t.muted, 9, lr::FontKind::Body);
             lr::ui_draw_lace_divider(renderer, 92, 72, 296, t.divider, t.accent);
 
-            draw_button(renderer, 88, 80, 146, 26, "Resume", pause_sel == 0, t.accent);
-            draw_button(renderer, 246, 80, 146, 26, "Quick Save", pause_sel == 1, t.mint);
-            draw_button(renderer, 88, 113, 146, 26, "Save Game", pause_sel == 2, t.mint);
-            draw_button(renderer, 246, 113, 146, 26, "Quick Load", pause_sel == 3, t.lavender);
-            draw_button(renderer, 88, 146, 146, 26, "Load Game", pause_sel == 4, t.lavender);
-            draw_button(renderer, 246, 146, 146, 26, vn.skip_mode() ? "Skip: On" : "Skip Mode", pause_sel == 5, t.gold);
-            draw_button(renderer, 88, 179, 146, 26, "Backlog", pause_sel == 6, t.gold);
-            draw_button(renderer, 246, 179, 146, 26, "Flowchart", pause_sel == 7, t.accent);
-            draw_button(renderer, 88, 214, 146, 26, "Settings", pause_sel == 8, t.lavender);
-            draw_button(renderer, 246, 214, 146, 26, "Title Screen", pause_sel == 9, t.warn);
+            draw_button(renderer, 88, 76, 146, 23, "Resume", pause_sel == 0, t.accent);
+            draw_button(renderer, 246, 76, 146, 23, "Quick Save", pause_sel == 1, t.mint);
+            draw_button(renderer, 88, 104, 146, 23, "Save Game", pause_sel == 2, t.mint);
+            draw_button(renderer, 246, 104, 146, 23, "Quick Load", pause_sel == 3, t.lavender);
+            draw_button(renderer, 88, 132, 146, 23, "Load Game", pause_sel == 4, t.lavender);
+            draw_button(renderer, 246, 132, 146, 23, vn.skip_mode() ? "Skip: On" : "Skip Mode", pause_sel == 5, t.gold);
+            draw_button(renderer, 88, 160, 146, 23, "Backlog", pause_sel == 6, t.gold);
+            draw_button(renderer, 246, 160, 146, 23, "Flowchart", pause_sel == 7, t.accent);
+            draw_button(renderer, 88, 188, 146, 23, "Save CG / Photo", pause_sel == 8, t.mint);
+            draw_button(renderer, 246, 188, 146, 23, "Settings", pause_sel == 9, t.lavender);
+            draw_button(renderer, 88, 216, 146, 23, "Hide UI", pause_sel == 10, t.gold);
+            draw_button(renderer, 246, 216, 146, 23, "Title Screen", pause_sel == 11, t.warn);
 
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
@@ -1460,57 +1558,78 @@ int main(int argc, char **argv) {
             const int frame_idx = static_cast<int>((dt_ms * static_cast<std::uint32_t>(mv.fps)) / 1000u) + 1;
             if (frame_idx > mv.frames) {
                 stop_movie();
-                screen = Screen::Room;
+                screen = movie_return_screen;
             } else {
                 if (frame_idx != movie_last_frame) {
-                    SDL_Surface *surf = nullptr;
-                    // Use background-prefetched JPEG bytes if they match the target frame (zero MS stall!).
+                    bool uploaded = false;
+                    // Fast path: background thread ALREADY decoded & converted frame to RGB565!
                     if (movie_thread != nullptr) {
+                        wait_movie_thread();
                         SDL_LockMutex(movie_mtx);
-                        const bool hit = (movie_next_frame == frame_idx && !movie_next_bytes.empty());
-                        SDL_UnlockMutex(movie_mtx);
+                        const bool hit = (movie_next_frame == frame_idx && !movie_next_pixels.empty());
                         if (hit) {
-                            wait_movie_thread();
-                            SDL_RWops *rw = SDL_RWFromConstMem(movie_next_bytes.data(),
-                                                               static_cast<int>(movie_next_bytes.size()));
-                            if (rw != nullptr) surf = IMG_Load_RW(rw, 1);
-                            movie_next_bytes.clear();
+                            if (movie_tex == nullptr || movie_tex_w != movie_next_w || movie_tex_h != movie_next_h) {
+                                if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
+                                movie_tex = SDL_CreateTexture(renderer, movie_tex_fmt, SDL_TEXTUREACCESS_STREAMING,
+                                                              movie_next_w, movie_next_h);
+                                if (movie_tex == nullptr && movie_tex_fmt != SDL_PIXELFORMAT_ABGR8888) {
+                                    movie_tex_fmt = SDL_PIXELFORMAT_ABGR8888;
+                                    movie_tex = nullptr;
+                                } else {
+                                    movie_tex_w = movie_tex ? movie_next_w : 0;
+                                    movie_tex_h = movie_tex ? movie_next_h : 0;
+                                }
+                            }
+                            if (movie_tex != nullptr) {
+                                const int pitch = movie_next_w * SDL_BYTESPERPIXEL(movie_tex_fmt);
+                                SDL_UpdateTexture(movie_tex, nullptr, movie_next_pixels.data(), pitch);
+                                uploaded = true;
+                            }
+                            movie_next_pixels.clear();
                             movie_next_frame = -1;
                         }
+                        SDL_UnlockMutex(movie_mtx);
                     }
-                    if (surf == nullptr) {
+                    if (!uploaded) {
                         char fpath[256];
                         std::snprintf(fpath, sizeof fpath, "%s/frames/%05d.jpg", mv.dir.c_str(), frame_idx);
-                        surf = IMG_Load(fpath);
-                    }
-                    if (surf != nullptr) {
-                        if (movie_tex == nullptr || movie_tex_w != surf->w || movie_tex_h != surf->h) {
-                            if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
-                            movie_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
-                                                          SDL_TEXTUREACCESS_STREAMING, surf->w, surf->h);
-                            movie_tex_w = (movie_tex != nullptr) ? surf->w : 0;
-                            movie_tex_h = (movie_tex != nullptr) ? surf->h : 0;
-                        }
-                        if (movie_tex != nullptr) {
-                            // Convert straight into locked streaming texture memory — zero 522 KB temp surface!
-                            void *dst_pixels = nullptr;
-                            int dst_pitch = 0;
-                            if (SDL_LockTexture(movie_tex, nullptr, &dst_pixels, &dst_pitch) == 0) {
-                                SDL_ConvertPixels(surf->w, surf->h, surf->format->format, surf->pixels, surf->pitch,
-                                                  SDL_PIXELFORMAT_ABGR8888, dst_pixels, dst_pitch);
-                                SDL_UnlockTexture(movie_tex);
+                        SDL_Surface *surf = IMG_Load(fpath);
+                        if (surf != nullptr) {
+                            if (movie_tex == nullptr || movie_tex_w != surf->w || movie_tex_h != surf->h) {
+                                if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
+                                movie_tex = SDL_CreateTexture(renderer, movie_tex_fmt, SDL_TEXTUREACCESS_STREAMING,
+                                                              surf->w, surf->h);
+                                if (movie_tex == nullptr && movie_tex_fmt != SDL_PIXELFORMAT_ABGR8888) {
+                                    movie_tex_fmt = SDL_PIXELFORMAT_ABGR8888;
+                                    movie_tex = SDL_CreateTexture(renderer, movie_tex_fmt, SDL_TEXTUREACCESS_STREAMING,
+                                                                  surf->w, surf->h);
+                                }
+                                movie_tex_w = (movie_tex != nullptr) ? surf->w : 0;
+                                movie_tex_h = (movie_tex != nullptr) ? surf->h : 0;
                             }
+                            if (movie_tex != nullptr) {
+                                void *dst_pixels = nullptr;
+                                int dst_pitch = 0;
+                                if (SDL_LockTexture(movie_tex, nullptr, &dst_pixels, &dst_pitch) == 0) {
+                                    SDL_ConvertPixels(surf->w, surf->h, surf->format->format, surf->pixels, surf->pitch,
+                                                      movie_tex_fmt, dst_pixels, dst_pitch);
+                                    SDL_UnlockTexture(movie_tex);
+                                }
+                            }
+                            SDL_FreeSurface(surf);
                         }
-                        SDL_FreeSurface(surf);
                     }
                     movie_last_frame = frame_idx;
 
-                    // Pre-read next JPEG frame bytes from Memory Stick in parallel while this frame displays.
-                    const int next_idx = frame_idx + 1;
-                    if (next_idx <= mv.frames && movie_thread == nullptr) {
+                    // Predict which frame we'll need next and decode+convert it on a background thread!
+                    const std::uint32_t now_ms = SDL_GetTicks() - movie_start_ms;
+                    const int pred_next = std::max(frame_idx + 1,
+                                                   static_cast<int>((now_ms * static_cast<std::uint32_t>(mv.fps)) / 1000u) + 2);
+                    if (pred_next <= mv.frames && movie_thread == nullptr) {
                         char npath[256];
-                        std::snprintf(npath, sizeof npath, "%s/frames/%05d.jpg", mv.dir.c_str(), next_idx);
-                        auto *job = new MoviePrefetchJob{npath, &movie_next_bytes, &movie_next_frame, next_idx, movie_mtx};
+                        std::snprintf(npath, sizeof npath, "%s/frames/%05d.jpg", mv.dir.c_str(), pred_next);
+                        auto *job = new MoviePrefetchJob{npath, &movie_next_pixels, &movie_next_w, &movie_next_h,
+                                                         &movie_next_frame, pred_next, movie_tex_fmt, movie_mtx};
                         movie_thread = SDL_CreateThread(movie_prefetch_worker, "lr_mpref", job);
                     }
                 }
@@ -1529,7 +1648,7 @@ int main(int argc, char **argv) {
                 SDL_RenderPresent(renderer);
                 const std::uint32_t after_ms = SDL_GetTicks() - movie_start_ms;
                 const int target_next = static_cast<int>((after_ms * static_cast<std::uint32_t>(mv.fps)) / 1000u) + 1;
-                SDL_Delay(target_next > frame_idx ? 1 : 6);
+                SDL_Delay(target_next > frame_idx ? 1 : 3);
                 continue;
             }
         }
@@ -1565,7 +1684,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.6.2",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.7.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -1578,11 +1697,20 @@ int main(int argc, char **argv) {
                 std::snprintf(play_label, sizeof play_label, "Play  (%zu scenes)", vn.scenario_count());
             else
                 std::snprintf(play_label, sizeof play_label, "Play  (no data yet)");
-            draw_button(renderer, 24, 80, 224, 27, play_label, main_sel == 0, t.accent);
-            draw_button(renderer, 24, 112, 224, 27, "Load Game", main_sel == 1, t.mint);
-            draw_button(renderer, 24, 144, 224, 27, "Digital Museum", main_sel == 2, t.lavender);
-            draw_button(renderer, 24, 176, 224, 27, "Settings", main_sel == 3, t.gold);
-            draw_button(renderer, 24, 208, 224, 27, "Exit", main_sel == 4, t.warn);
+            if (!movies.empty()) {
+                draw_button(renderer, 24, 76, 224, 24, play_label, main_sel == 0, t.accent);
+                draw_button(renderer, 24, 104, 224, 24, "Load Game", main_sel == 1, t.mint);
+                draw_button(renderer, 24, 132, 224, 24, "Opening Movie", main_sel == 2, t.gold);
+                draw_button(renderer, 24, 160, 224, 24, "Digital Museum", main_sel == 3, t.lavender);
+                draw_button(renderer, 24, 188, 224, 24, "Settings", main_sel == 4, t.gold);
+                draw_button(renderer, 24, 216, 224, 24, "Exit", main_sel == 5, t.warn);
+            } else {
+                draw_button(renderer, 24, 80, 224, 27, play_label, main_sel == 0, t.accent);
+                draw_button(renderer, 24, 112, 224, 27, "Load Game", main_sel == 1, t.mint);
+                draw_button(renderer, 24, 144, 224, 27, "Digital Museum", main_sel == 2, t.lavender);
+                draw_button(renderer, 24, 176, 224, 27, "Settings", main_sel == 3, t.gold);
+                draw_button(renderer, 24, 208, 224, 27, "Exit", main_sel == 4, t.warn);
+            }
 
             // Elegant lolita-lace framed logo card on the right
             lr::ui_draw_double_card(renderer, 296, 54, 158, 158, 14, t.logo_card_bg, t.logo_card_border,
@@ -1804,7 +1932,7 @@ int main(int argc, char **argv) {
                         draw_button(renderer, mx, 186, 192, 28, mtxt, m == movie_sel, accent);
                     }
                     footer_items = {
-                        {lr::ButtonIcon::Dpad, "Movie"},
+                        {lr::ButtonIcon::Arrows, "Movie"},
                         {bind_to_icon(ctrl_prefs.confirm), "Play"},
                         {lr::ButtonIcon::LR, "Room"},
                         {bind_to_icon(ctrl_prefs.cancel), "Back"},
@@ -1848,8 +1976,8 @@ int main(int argc, char **argv) {
                 render_stats_room(renderer, museum, vn, accent);
             } else if (museum_sel == kRoomCollection) {
                 render_image_room(renderer, museum, museum.collection(), museum.collection_sel,
-                                  museum.collection_scroll, "Collection", "Put your own box / manual / disc scans in:",
-                                  "ms0:/PSP/GAME/LuminousRabbit/collection/", accent);
+                                  museum.collection_scroll, "Collection", "Save CGs from Pause Menu or Zoom (START)!",
+                                  "Saves to collection/ & ms0:/PICTURE/ (PSP Photos)", accent);
                 footer_items = {
                     {lr::ButtonIcon::Dpad, "Select"},
                     {bind_to_icon(ctrl_prefs.confirm), "Zoom"},

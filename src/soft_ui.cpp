@@ -129,7 +129,15 @@ const CachedGlyph *SoftText::get_cached(const std::string &text, int size, FontK
     auto it = cache_.find(key);
     if (it != cache_.end()) return &it->second;
 
-    if (cache_.size() >= kMaxCacheEntries) clear_cache();
+    if (cache_.size() >= kMaxCacheEntries) {
+        // Evict a slice instead of nuking the entire cache mid-frame (prevents text/name flicker).
+        const std::size_t drop = std::min<std::size_t>(16, cache_.size());
+        auto vit = cache_.begin();
+        for (std::size_t i = 0; i < drop && vit != cache_.end(); ++i) {
+            if (vit->second.tex != nullptr) SDL_DestroyTexture(vit->second.tex);
+            vit = cache_.erase(vit);
+        }
+    }
 
     TTF_Font *font = get_font(size, kind);
     if (font == nullptr) return nullptr;
@@ -167,9 +175,26 @@ void SoftText::draw(int x, int y, const std::string &text, Rgba col, int size, F
     SDL_RenderCopy(renderer_, g->tex, nullptr, &dst);
 }
 
+void SoftText::draw_clipped(int x, int y, const std::string &text, Rgba col, int clip_w, int size, FontKind kind) {
+    if (clip_w <= 0) return;
+    const CachedGlyph *g = get_cached(text, eff_size(size), eff_kind(kind), col);
+    if (g == nullptr || g->tex == nullptr) return;
+    const int cw = std::min(g->w, clip_w);
+    SDL_Rect src{0, 0, cw, g->h};
+    SDL_Rect dst{x, y, cw, g->h};
+    SDL_RenderCopy(renderer_, g->tex, &src, &dst);
+}
+
 void SoftText::draw_shadow(int x, int y, const std::string &text, Rgba col, Rgba shadow, int size, FontKind kind) {
     if (shadow.a > 0) draw(x + 1, y + 1, text, shadow, size, kind);
     draw(x, y, text, col, size, kind);
+}
+
+void SoftText::draw_shadow_clipped(int x, int y, const std::string &text, Rgba col, Rgba shadow, int clip_w, int size,
+                                   FontKind kind) {
+    if (clip_w <= 0) return;
+    if (shadow.a > 0) draw_clipped(x + 1, y + 1, text, shadow, clip_w, size, kind);
+    draw_clipped(x, y, text, col, clip_w, size, kind);
 }
 
 void SoftText::draw_center(int cx, int y, const std::string &text, Rgba col, int size, FontKind kind) {
