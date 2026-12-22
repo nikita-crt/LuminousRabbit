@@ -63,13 +63,58 @@ struct UiTheme {
     UiColor ribbon_center;
 };
 
+enum class BoxColorId {
+    ThemeAuto = 0,
+    IvoryLace = 1,
+    Midnight = 2,
+    SakuraRose = 3,
+    Hydrangea = 4,
+    SkyGlass = 5,
+    BlackRibbon = 6,
+    Count = 7,
+};
+
+enum class BoxSizeId {
+    Compact = 0,
+    Normal = 1,
+    Large = 2,
+    Count = 3,
+};
+
+struct TextBoxPrefs {
+    int opacity_pct{85};  // 25, 45, 65, 85, 100
+    BoxColorId color{BoxColorId::ThemeAuto};
+    BoxSizeId size{BoxSizeId::Normal};
+};
+
+struct TextBoxPalette {
+    UiColor bg;
+    UiColor outer;
+    UiColor inner;
+    UiColor text;
+    UiColor speaker_bg;
+    UiColor speaker_text;
+    UiColor accent;
+    UiColor ribbon;
+    bool dark_bg;
+};
+
 const UiTheme &get_theme(ThemeId id);
 ThemeId next_theme(ThemeId id);
+
+const char *box_color_name(BoxColorId id);
+const char *box_size_name(BoxSizeId id);
+int step_box_opacity(int current, int delta);
+BoxColorId step_box_color(BoxColorId current, int delta);
+BoxSizeId step_box_size(BoxSizeId current, int delta);
+TextBoxPalette resolve_textbox_palette(const UiTheme &theme, const TextBoxPrefs &prefs);
 
 void draw_theme_background(SDL_Renderer *r, const UiTheme &theme, const std::vector<StarPoint> &stars, float time,
                            bool animate);
 
-void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, bool clock_333);
-void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333);
+void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, bool clock_333,
+                   const TextBoxPrefs &box);
+void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333,
+                   TextBoxPrefs &box);
 
 }  // namespace lr

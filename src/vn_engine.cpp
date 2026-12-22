@@ -782,6 +782,76 @@ void VnEngine::render_backlog() const {
     }
 }
 
+void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPrefs &prefs,
+                         const std::string &speaker, const std::string &text, float elapsed,
+                         bool show_advance_prompt, bool is_end_msg) {
+    SoftText &st = soft_text();
+    const TextBoxPalette pal = resolve_textbox_palette(theme, prefs);
+
+    int bw = 456, bh = 80, font_sz = 12, line_h = 16, max_lines = 4;
+    if (prefs.size == BoxSizeId::Compact) {
+        bw = 440;
+        bh = 62;
+        font_sz = 11;
+        line_h = 14;
+        max_lines = 3;
+    } else if (prefs.size == BoxSizeId::Large) {
+        bw = 464;
+        bh = 98;
+        font_sz = 13;
+        line_h = 17;
+        max_lines = 5;
+    }
+    const int bx = (kScreenW - bw) / 2;
+    const int by = kScreenH - bh - 12;
+
+    const Rgba box_shadow = pal.dark_bg ? Rgba{8, 8, 22, static_cast<std::uint8_t>(prefs.opacity_pct * 85 / 100)}
+                                        : Rgba{24, 48, 108, static_cast<std::uint8_t>(prefs.opacity_pct * 52 / 100)};
+    ui_draw_double_card(r, bx, by, bw, bh, 12, pal.bg, pal.outer, pal.inner, box_shadow);
+    ui_draw_ribbon_bow(r, bx + bw / 2, by, pal.outer,
+                       pal.dark_bg ? Rgba{252, 244, 222, 255} : Rgba{255, 255, 255, 255});
+
+    const bool soft_shadow = (prefs.opacity_pct <= 55);
+    const Rgba txt_shadow = pal.dark_bg ? Rgba{0, 0, 0, 185} : Rgba{255, 255, 255, 195};
+
+    if (!speaker.empty()) {
+        const int sp_sz = std::max(11, font_sz);
+        const int sw = std::max(84, st.measure_width(speaker, sp_sz, FontKind::Title) + 32);
+        ui_fill_round_rect(r, bx + 10, by - 20, sw, 22, 10, pal.speaker_bg);
+        ui_stroke_round_rect(r, bx + 10, by - 20, sw, 22, 10, pal.outer);
+        ui_draw_diamond(r, bx + 22, by - 9, 3, pal.ribbon);
+        st.draw(bx + 30, by - 16, speaker, pal.speaker_text, sp_sz, FontKind::Title);
+    }
+
+    const int pad_x = 18;
+    const int pad_y = (prefs.size == BoxSizeId::Compact) ? 10 : 12;
+    if (is_end_msg) {
+        st.draw_shadow(bx + pad_x, by + pad_y + 2, "End of converted scenario.", pal.text,
+                       soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, font_sz, FontKind::Body);
+        st.draw_shadow(bx + pad_x, by + pad_y + line_h + 4, "Press X for next scene, or O to return home.",
+                       pal.speaker_text, soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, std::max(10, font_sz - 1),
+                       FontKind::Body);
+    } else {
+        const auto lines = st.wrap_px(text, bw - pad_x * 2, font_sz, FontKind::Body);
+        for (int i = 0; i < static_cast<int>(lines.size()) && i < max_lines; ++i) {
+            if (soft_shadow) {
+                st.draw_shadow(bx + pad_x, by + pad_y + i * line_h, lines[static_cast<std::size_t>(i)], pal.text,
+                               txt_shadow, font_sz, FontKind::Body);
+            } else {
+                st.draw(bx + pad_x, by + pad_y + i * line_h, lines[static_cast<std::size_t>(i)], pal.text, font_sz,
+                        FontKind::Body);
+            }
+        }
+    }
+
+    if (show_advance_prompt) {
+        const float pulse = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(elapsed * 4.2f));
+        const int dy = static_cast<int>(std::sin(elapsed * 4.2f) * 1.5f);
+        ui_draw_diamond(r, bx + bw - 16, by + bh - 14 + dy, 4,
+                        {pal.accent.r, pal.accent.g, pal.accent.b, static_cast<std::uint8_t>(pulse * 255.f)});
+    }
+}
+
 void VnEngine::render(float elapsed) {
     last_elapsed_ = elapsed;
 
@@ -849,59 +919,22 @@ void VnEngine::render(float elapsed) {
 
     if (ui_hidden_) return;
 
-    // Soft late-2000s anime VN / lolita lace dialogue window
-    SoftText &st = soft_text();
-    const int bx = 12, by = 180, bw = 456, bh = 80;
-    const Rgba box_bg = light_theme_ ? Rgba{252, 253, 255, 226} : Rgba{20, 22, 48, 220};
-    const Rgba box_outer = light_theme_ ? Rgba{94, 138, 214, 225} : Rgba{178, 170, 232, 210};
-    const Rgba box_inner = light_theme_ ? Rgba{176, 202, 242, 145} : Rgba{140, 144, 206, 92};
-    const Rgba box_shadow = light_theme_ ? Rgba{24, 48, 108, 48} : Rgba{8, 8, 22, 85};
-    const Rgba txt_c = light_theme_ ? Rgba{40, 46, 68, 255} : Rgba{246, 244, 254, 255};
-    const Rgba muted_c = light_theme_ ? Rgba{94, 110, 148, 255} : Rgba{188, 186, 220, 255};
-    const Rgba accent_c = light_theme_ ? Rgba{58, 106, 198, 255} : Rgba{244, 218, 162, 255};
-    const Rgba ribbon_c = light_theme_ ? Rgba{52, 58, 82, 220} : Rgba{244, 218, 162, 225};
-
-    ui_draw_double_card(renderer_, bx, by, bw, bh, 12, box_bg, box_outer, box_inner, box_shadow);
-    // Tiny top-center ornamental bow jewel on dialogue box
-    ui_draw_ribbon_bow(renderer_, bx + bw / 2, by, box_outer,
-                       light_theme_ ? Rgba{255, 255, 255, 255} : Rgba{252, 244, 222, 255});
-
-    if (!speaker_.empty()) {
-        const int sw = std::max(84, st.measure_width(speaker_, 12, FontKind::Title) + 32);
-        const Rgba plate_bg = light_theme_ ? Rgba{255, 255, 255, 242} : Rgba{32, 34, 68, 240};
-        const Rgba plate_out = light_theme_ ? Rgba{80, 122, 206, 232} : Rgba{244, 218, 162, 225};
-        ui_fill_round_rect(renderer_, bx + 10, by - 20, sw, 22, 10, plate_bg);
-        ui_stroke_round_rect(renderer_, bx + 10, by - 20, sw, 22, 10, plate_out);
-        ui_draw_diamond(renderer_, bx + 22, by - 9, 3, ribbon_c);
-        st.draw(bx + 30, by - 16, speaker_, light_theme_ ? Rgba{42, 62, 118, 255} : accent_c, 12, FontKind::Title);
-    }
-
-    if (ended_) {
-        st.draw(bx + 18, by + 18, "End of converted scenario.", txt_c, 12, FontKind::Body);
-        st.draw(bx + 18, by + 38, "Press X for next scene, or O to return home.", muted_c, 11, FontKind::Body);
-    } else {
-        const auto lines = st.wrap_px(line_, bw - 36, 12, FontKind::Body);
-        const int max_lines = 4;
-        for (int i = 0; i < static_cast<int>(lines.size()) && i < max_lines; ++i) {
-            st.draw(bx + 18, by + 13 + i * 16, lines[static_cast<std::size_t>(i)], txt_c, 12, FontKind::Body);
-        }
-    }
-
-    // Softly pulsing pearl diamond advance prompt
-    if (waiting_) {
-        const float pulse = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(elapsed * 4.2f));
-        const int dy = static_cast<int>(std::sin(elapsed * 4.2f) * 1.5f);
-        ui_draw_diamond(renderer_, bx + bw - 16, by + bh - 14 + dy, 4,
-                        {accent_c.r, accent_c.g, accent_c.b, static_cast<std::uint8_t>(pulse * 255.f)});
-    }
+    // Soft customizable late-2000s anime VN / lolita lace dialogue window
+    const UiTheme &theme = (active_theme_ != nullptr) ? *active_theme_
+                                                      : get_theme(light_theme_ ? ThemeId::SoraSky8Bit
+                                                                               : ThemeId::NightRabbit);
+    draw_styled_textbox(renderer_, theme, textbox_prefs_, speaker_, line_, elapsed, waiting_, ended_);
 
     // Delicate top-right translucent pill: scenario + quick Log hint
-    const Rgba pill_bg = light_theme_ ? Rgba{252, 253, 255, 206} : Rgba{18, 20, 44, 188};
-    const Rgba pill_out = light_theme_ ? Rgba{120, 158, 224, 180} : Rgba{170, 168, 224, 145};
+    SoftText &st = soft_text();
+    const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
+    const Rgba pill_bg = pal.dark_bg ? Rgba{18, 20, 44, 188} : Rgba{252, 253, 255, 206};
+    const Rgba pill_out = pal.dark_bg ? Rgba{170, 168, 224, 145} : Rgba{120, 158, 224, 180};
+    const Rgba muted_c = pal.dark_bg ? Rgba{188, 186, 220, 255} : Rgba{94, 110, 148, 255};
     ui_fill_round_rect(renderer_, kScreenW - 134, 6, 124, 18, 9, pill_bg);
     ui_stroke_round_rect(renderer_, kScreenW - 134, 6, 124, 18, 9, pill_out);
     st.draw(kScreenW - 124, 9, current_scenario_, muted_c, 10, FontKind::Body);
-    st.draw(kScreenW - 50, 9, "Log", accent_c, 10, FontKind::Body);
+    st.draw(kScreenW - 50, 9, "Log", pal.accent, 10, FontKind::Body);
 }
 
 void VnEngine::save_global_flags() const {

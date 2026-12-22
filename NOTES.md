@@ -74,4 +74,11 @@
     - **`Twilight Lace`**: crepúsculo índigo → ciruela wisteria con halo de luna, tarjetas de cristal nocturno y acentos oro champán.
   - `src/music_player.cpp` + `src/vn_engine.cpp` + `src/main.cpp`: todo el launcher, Museo Digital, reproductor **Summer Piano Player**, caja de diálogo, menú de elecciones y `Backlog` unificados con esta estética suave y fuentes TrueType.
   - Verificado: `build/EBOOT.PBP` (`6.3 MB`, 0 warnings), host Linux (0 warnings), `PPSSPPHeadless` limpio y 11 capturas de UI y gameplay revisadas.
+- **Menú de estilo de caja de texto en vivo (`v0.5.1`, 2026-12-21)**:
+  - `src/theme.hpp` / `src/theme.cpp`: añadidas preferencias `TextBoxPrefs` (guardadas en `data/ui.cfg`):
+    - **Opacidad / transparencia**: `25%`, `45%`, `65%`, `85%`, `100%` (con sombra suave automática cuando ≤ `55%` para mantener legibilidad).
+    - **Color**: `Match Theme`, `Ivory Lace`, `Midnight`, `Sakura Rose`, `Hydrangea`, `Sky Glass`, `Black Ribbon`.
+    - **Tamaño**: `Compact` (`440×62`, `11 px`, 3 líneas), `Normal` (`456×80`, `12 px`, 4 líneas), `Large` (`464×98`, `13 px`, 5 líneas).
+  - `src/vn_engine.hpp` / `src/vn_engine.cpp` + `src/main.cpp`: helper compartido `draw_styled_textbox(...)` usado tanto en gameplay real como en la **vista previa en vivo** dentro de `Settings → Text Box Style`.
+  - Verificado: `build/EBOOT.PBP` (`6.3 MB`, 0 warnings), host Linux (0 warnings) y 5 capturas en vivo (`Settings`, `Match Theme 85% Normal`, `Sakura Rose 45% Normal`, `Hydrangea 45% Large`, `Black Ribbon 65% Compact`).
 - Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y probar en PSP real / preparar release.

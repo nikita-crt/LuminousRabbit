@@ -29,12 +29,12 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.5.0";
+constexpr const char *kVersion = "0.5.1";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
 
-enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings };
+enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings, TextBoxSettings };
 
 struct RoomInfo {
     const char *title;
@@ -403,7 +403,8 @@ int main(int, char **) {
     lr::ThemeId theme_id = lr::ThemeId::SoraSky8Bit;  // default to serene Sora Summer aesthetic
     bool animate_bg = true;
     bool clock_333 = true;
-    lr::load_ui_prefs(data_dir, theme_id, animate_bg, clock_333);
+    lr::TextBoxPrefs box_prefs{};
+    lr::load_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
     g_theme = &lr::get_theme(theme_id);
 
 #ifdef __PSP__
@@ -411,6 +412,8 @@ int main(int, char **) {
 #endif
 
     lr::VnEngine vn(renderer, data_dir);
+    vn.set_theme(g_theme);
+    vn.set_textbox_prefs(box_prefs);
     lr::Museum museum(renderer, data_dir, collection_dir);
     lr::MusicPlayerState music_state;
 
@@ -432,6 +435,7 @@ int main(int, char **) {
     int main_sel = 0;
     int museum_sel = 0;
     int setting_sel = 0;
+    int box_sel = 0;
 
     std::uint32_t prev_buttons = 0;
     const std::uint32_t start_ticks = SDL_GetTicks();
@@ -483,7 +487,8 @@ int main(int, char **) {
                 }
             }
         } else if (screen == Screen::Playing) {
-            vn.set_light_theme(g_theme->light_ui);
+            vn.set_theme(g_theme);
+            vn.set_textbox_prefs(box_prefs);
             if (vn.backlog_open()) {
                 if (pressed & kBtnUp) vn.scroll_backlog(1);
                 if (pressed & kBtnDown) vn.scroll_backlog(-1);
@@ -602,25 +607,43 @@ int main(int, char **) {
         } else if (screen == Screen::PlayNotice) {
             if (pressed & (kBtnBack | kBtnAccept)) screen = Screen::Main;
         } else if (screen == Screen::Settings) {
-            if (pressed & kBtnUp) setting_sel = (setting_sel + 2) % 3;
-            if (pressed & kBtnDown) setting_sel = (setting_sel + 1) % 3;
+            if (pressed & kBtnUp) setting_sel = (setting_sel + 3) % 4;
+            if (pressed & kBtnDown) setting_sel = (setting_sel + 1) % 4;
             if (pressed & (kBtnAccept | kBtnLeft | kBtnRight)) {
                 if (setting_sel == 0 && (pressed & kBtnAccept)) {
                     clock_333 = !clock_333;
 #ifdef __PSP__
                     scePowerSetClockFrequency(clock_333 ? 333 : 222, clock_333 ? 333 : 222, clock_333 ? 166 : 111);
 #endif
-                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333);
+                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
                 } else if (setting_sel == 1 && (pressed & kBtnAccept)) {
                     animate_bg = !animate_bg;
-                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333);
+                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
                 } else if (setting_sel == 2) {
                     theme_id = lr::next_theme(theme_id);
                     g_theme = &lr::get_theme(theme_id);
-                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333);
+                    vn.set_theme(g_theme);
+                    lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
+                } else if (setting_sel == 3 && (pressed & kBtnAccept)) {
+                    box_sel = 0;
+                    screen = Screen::TextBoxSettings;
                 }
             }
             if (pressed & kBtnBack) screen = Screen::Main;
+        } else if (screen == Screen::TextBoxSettings) {
+            if (pressed & kBtnUp) box_sel = (box_sel + 2) % 3;
+            if (pressed & kBtnDown) box_sel = (box_sel + 1) % 3;
+            int delta = 0;
+            if (pressed & kBtnLeft) delta = -1;
+            else if (pressed & (kBtnRight | kBtnAccept)) delta = 1;
+            if (delta != 0) {
+                if (box_sel == 0) box_prefs.opacity_pct = lr::step_box_opacity(box_prefs.opacity_pct, delta);
+                else if (box_sel == 1) box_prefs.color = lr::step_box_color(box_prefs.color, delta);
+                else if (box_sel == 2) box_prefs.size = lr::step_box_size(box_prefs.size, delta);
+                vn.set_textbox_prefs(box_prefs);
+                lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
+            }
+            if (pressed & kBtnBack) screen = Screen::Settings;
         }
 
         const float elapsed = static_cast<float>(SDL_GetTicks() - start_ticks) / 1000.f;
@@ -655,7 +678,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 12, "Luminous Rabbit");
-            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.5.0",
+            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.5.1",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -740,43 +763,69 @@ int main(int, char **) {
             st.draw(38, 188, "3.  Copy psp_data/ as data/ beside EBOOT.PBP", t.text, 11, lr::FontKind::Body);
             draw_footer(renderer, "X / O: Back");
         } else if (screen == Screen::Settings) {
-            draw_title(24, 12, "Settings");
-            draw_button(renderer, 24, 62, 338, 32,
+            draw_title(24, 10, "Settings");
+            draw_button(renderer, 24, 54, 338, 30,
                         clock_333 ? "CPU Clock:  333 MHz (Smooth)" : "CPU Clock:  222 MHz (Stock)",
                         setting_sel == 0, t.accent);
-            draw_button(renderer, 24, 102, 338, 32,
+            draw_button(renderer, 24, 90, 338, 30,
                         t.light_ui ? (animate_bg ? "Clouds & Light Motes:  On" : "Clouds & Light Motes:  Off")
                                    : (animate_bg ? "Starlight & Halo:  On" : "Starlight & Halo:  Off"),
                         setting_sel == 1, t.lavender);
 
             char theme_buf[64];
             std::snprintf(theme_buf, sizeof theme_buf, "Appearance:  <  %s  >", t.name);
-            draw_button(renderer, 24, 142, 338, 32, theme_buf, setting_sel == 2, t.gold);
+            draw_button(renderer, 24, 126, 338, 30, theme_buf, setting_sel == 2, t.gold);
+
+            char box_summary[64];
+            std::snprintf(box_summary, sizeof box_summary, "Text Box Style:  %d%%  ·  %s",
+                          box_prefs.opacity_pct, lr::box_size_name(box_prefs.size));
+            draw_button(renderer, 24, 162, 338, 30, box_summary, setting_sel == 3, t.mint);
 
             // Soft theme swatch preview card
-            lr::ui_draw_double_card(renderer, 376, 62, 82, 112, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
+            lr::ui_draw_double_card(renderer, 376, 54, 82, 138, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
             if (t.light_ui) {
-                lr::ui_fill_round_rect(renderer, 384, 70, 66, 78, 8, {92, 148, 224, 255});
-                lr::ui_fill_round_rect(renderer, 384, 114, 66, 34, 8, {236, 244, 255, 255});
-                lr::ui_fill_circle(renderer, 408, 108, 10, {255, 255, 255, 240});
-                lr::ui_fill_circle(renderer, 422, 105, 13, {255, 255, 255, 245});
-                lr::ui_fill_circle(renderer, 434, 110, 9, {255, 255, 255, 235});
-                lr::ui_draw_ribbon_bow(renderer, 417, 134, {54, 60, 86, 220}, {255, 255, 255, 255});
+                lr::ui_fill_round_rect(renderer, 384, 62, 66, 98, 8, {92, 148, 224, 255});
+                lr::ui_fill_round_rect(renderer, 384, 120, 66, 40, 8, {236, 244, 255, 255});
+                lr::ui_fill_circle(renderer, 408, 114, 10, {255, 255, 255, 240});
+                lr::ui_fill_circle(renderer, 422, 111, 13, {255, 255, 255, 245});
+                lr::ui_fill_circle(renderer, 434, 116, 9, {255, 255, 255, 235});
+                lr::ui_draw_ribbon_bow(renderer, 417, 140, {54, 60, 86, 220}, {255, 255, 255, 255});
             } else {
-                lr::ui_fill_round_rect(renderer, 384, 70, 66, 78, 8, {24, 24, 58, 255});
-                lr::ui_fill_circle(renderer, 424, 92, 14, {220, 206, 250, 48});
-                lr::ui_fill_circle(renderer, 424, 92, 7, {252, 248, 255, 210});
-                lr::ui_draw_diamond(renderer, 400, 104, 3, {244, 218, 162, 235});
-                lr::ui_draw_ribbon_bow(renderer, 417, 134, {226, 202, 248, 230}, {244, 218, 162, 255});
+                lr::ui_fill_round_rect(renderer, 384, 62, 66, 98, 8, {24, 24, 58, 255});
+                lr::ui_fill_circle(renderer, 424, 88, 14, {220, 206, 250, 48});
+                lr::ui_fill_circle(renderer, 424, 88, 7, {252, 248, 255, 210});
+                lr::ui_draw_diamond(renderer, 400, 108, 3, {244, 218, 162, 235});
+                lr::ui_draw_ribbon_bow(renderer, 417, 140, {226, 202, 248, 230}, {244, 218, 162, 255});
             }
-            st.draw_center(417, 154, t.light_ui ? "Summer" : "Twilight", t.muted, 9, lr::FontKind::Body);
+            st.draw_center(417, 168, t.light_ui ? "Summer" : "Twilight", t.muted, 9, lr::FontKind::Body);
 
-            lr::ui_draw_double_card(renderer, 24, 188, 434, 44, 10, t.panel_bg, t.btn_border_idle, t.panel_inner,
+            lr::ui_draw_double_card(renderer, 24, 202, 434, 38, 10, t.panel_bg, t.btn_border_idle, t.panel_inner,
                                     t.panel_shadow);
-            st.draw(38, 195, "Zero copyrighted assets are stored in git.", t.muted, 10, lr::FontKind::Body);
-            st.draw(38, 211, "Preferences are saved automatically to data/ui.cfg.", t.muted, 10, lr::FontKind::Body);
+            st.draw_center(kScreenW / 2, 214, "Zero copyrighted assets in git  ·  Settings saved to data/ui.cfg",
+                           t.muted, 10, lr::FontKind::Body);
 
             draw_footer(renderer, "D-Pad: Select    X / Left / Right: Change    O: Back");
+        } else if (screen == Screen::TextBoxSettings) {
+            draw_title(24, 8, "Text Box Style");
+            lr::ui_fill_round_rect(renderer, 344, 11, 112, 18, 9, t.footer_bg);
+            st.draw_center(400, 13, "< / >: Change   O: Back", t.footer_text, 9, lr::FontKind::Body);
+
+            char op_buf[64];
+            std::snprintf(op_buf, sizeof op_buf, "Opacity:  <  %d%%  >", box_prefs.opacity_pct);
+            draw_button(renderer, 24, 38, 432, 26, op_buf, box_sel == 0, t.accent);
+
+            char col_buf[64];
+            std::snprintf(col_buf, sizeof col_buf, "Color:  <  %s  >", lr::box_color_name(box_prefs.color));
+            draw_button(renderer, 24, 70, 432, 26, col_buf, box_sel == 1, t.lavender);
+
+            char sz_buf[64];
+            std::snprintf(sz_buf, sizeof sz_buf, "Size:  <  %s  >", lr::box_size_name(box_prefs.size));
+            draw_button(renderer, 24, 102, 432, 26, sz_buf, box_sel == 2, t.gold);
+
+            // Live dialogue box preview over the current sky backdrop!
+            lr::draw_styled_textbox(
+                renderer, t, box_prefs, "Sora",
+                "A quiet summer breeze drifted past the window... Can you read this easily?", elapsed, true, false);
         }
 
         SDL_RenderPresent(renderer);

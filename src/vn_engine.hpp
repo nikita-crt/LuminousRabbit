@@ -4,6 +4,8 @@
 // branching with flags, interactive @AddSelect/@StartSelect choices, and a dialogue backlog.
 // Loads assets strictly from the user's local data/ directory.
 
+#include "theme.hpp"
+
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_mixer.h>
 
@@ -61,6 +63,11 @@ public:
     [[nodiscard]] std::size_t backlog_size() const { return backlog_.size(); }
     [[nodiscard]] bool light_theme() const { return light_theme_; }
     void set_light_theme(bool light) { light_theme_ = light; }
+    void set_textbox_prefs(const TextBoxPrefs &prefs) { textbox_prefs_ = prefs; }
+    void set_theme(const UiTheme *theme) {
+        active_theme_ = theme;
+        if (theme != nullptr) light_theme_ = theme->light_ui;
+    }
 
     bool start(bool resume = true);
     bool load_scenario(const std::string &stem, std::size_t start_pc = 0);
@@ -118,6 +125,8 @@ private:
     bool ui_hidden_{};
     bool ended_{};
     bool light_theme_{};
+    TextBoxPrefs textbox_prefs_{};
+    const UiTheme *active_theme_{};
 
     // Choice & branching state
     std::vector<ChoiceItem> pending_choices_;
@@ -160,6 +169,11 @@ private:
     Mix_Chunk *se_{};
     std::string playing_label_;
 };
+
+// Shared styled VN dialogue box helper (used by both gameplay and Settings live preview).
+void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPrefs &prefs,
+                         const std::string &speaker, const std::string &text, float elapsed,
+                         bool show_advance_prompt = true, bool is_end_msg = false);
 
 // Shared bitmap text helper (defined in vn_engine.cpp).
 std::string to_ascii_safe(const std::string &utf8);

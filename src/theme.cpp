@@ -187,6 +187,97 @@ ThemeId next_theme(ThemeId id) {
     return (id == ThemeId::NightRabbit) ? ThemeId::SoraSky8Bit : ThemeId::NightRabbit;
 }
 
+const char *box_color_name(BoxColorId id) {
+    switch (id) {
+    case BoxColorId::ThemeAuto: return "Match Theme";
+    case BoxColorId::IvoryLace: return "Ivory Lace";
+    case BoxColorId::Midnight: return "Midnight";
+    case BoxColorId::SakuraRose: return "Sakura Rose";
+    case BoxColorId::Hydrangea: return "Hydrangea";
+    case BoxColorId::SkyGlass: return "Sky Glass";
+    case BoxColorId::BlackRibbon: return "Black Ribbon";
+    default: return "Match Theme";
+    }
+}
+
+const char *box_size_name(BoxSizeId id) {
+    switch (id) {
+    case BoxSizeId::Compact: return "Compact";
+    case BoxSizeId::Normal: return "Normal";
+    case BoxSizeId::Large: return "Large";
+    default: return "Normal";
+    }
+}
+
+int step_box_opacity(int current, int delta) {
+    static const int kSteps[] = {25, 45, 65, 85, 100};
+    constexpr int kCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));
+    int idx = 3;
+    for (int i = 0; i < kCount; ++i) {
+        if (current <= kSteps[i]) {
+            idx = i;
+            break;
+        }
+        idx = kCount - 1;
+    }
+    idx = std::max(0, std::min(kCount - 1, idx + delta));
+    return kSteps[idx];
+}
+
+BoxColorId step_box_color(BoxColorId current, int delta) {
+    const int n = static_cast<int>(BoxColorId::Count);
+    const int idx = (static_cast<int>(current) + delta + n) % n;
+    return static_cast<BoxColorId>(idx);
+}
+
+BoxSizeId step_box_size(BoxSizeId current, int delta) {
+    const int n = static_cast<int>(BoxSizeId::Count);
+    const int idx = (static_cast<int>(current) + delta + n) % n;
+    return static_cast<BoxSizeId>(idx);
+}
+
+TextBoxPalette resolve_textbox_palette(const UiTheme &theme, const TextBoxPrefs &prefs) {
+    const int op = std::max(15, std::min(100, prefs.opacity_pct));
+    const std::uint8_t bg_a = static_cast<std::uint8_t>(op * 255 / 100);
+    const std::uint8_t sp_a = static_cast<std::uint8_t>(std::min(255, bg_a + 28));
+
+    auto make = [&](UiColor base, UiColor outer, UiColor inner, UiColor text, UiColor sp_bg, UiColor sp_text,
+                    UiColor accent, UiColor ribbon, bool dark) -> TextBoxPalette {
+        base.a = bg_a;
+        sp_bg.a = sp_a;
+        return {base, outer, inner, text, sp_bg, sp_text, accent, ribbon, dark};
+    };
+
+    BoxColorId effective = prefs.color;
+    if (effective == BoxColorId::ThemeAuto) {
+        effective = theme.light_ui ? BoxColorId::IvoryLace : BoxColorId::Midnight;
+    }
+
+    switch (effective) {
+    case BoxColorId::IvoryLace:
+        return make({252, 253, 255, 255}, {94, 138, 214, 225}, {176, 202, 242, 150}, {40, 46, 68, 255},
+                    {255, 255, 255, 255}, {42, 62, 118, 255}, {58, 106, 198, 255}, {52, 58, 82, 225}, false);
+    case BoxColorId::Midnight:
+        return make({20, 22, 48, 255}, {178, 170, 232, 215}, {140, 144, 206, 98}, {246, 244, 254, 255},
+                    {32, 34, 68, 255}, {244, 218, 162, 255}, {244, 218, 162, 255}, {244, 218, 162, 225}, true);
+    case BoxColorId::SakuraRose:
+        return make({255, 242, 247, 255}, {214, 126, 158, 228}, {240, 186, 206, 155}, {68, 38, 54, 255},
+                    {255, 248, 251, 255}, {172, 62, 98, 255}, {198, 82, 118, 255}, {192, 92, 124, 225}, false);
+    case BoxColorId::Hydrangea:
+        return make({240, 238, 255, 255}, {126, 118, 210, 228}, {188, 182, 238, 155}, {44, 40, 74, 255},
+                    {248, 246, 255, 255}, {88, 76, 172, 255}, {112, 98, 202, 255}, {108, 96, 188, 225}, false);
+    case BoxColorId::SkyGlass:
+        return make({64, 120, 204, 255}, {244, 250, 255, 232}, {198, 224, 255, 145}, {252, 254, 255, 255},
+                    {48, 98, 180, 255}, {255, 255, 255, 255}, {226, 242, 255, 255}, {255, 255, 255, 230}, true);
+    case BoxColorId::BlackRibbon:
+        return make({26, 28, 36, 255}, {244, 246, 252, 220}, {188, 194, 210, 96}, {250, 250, 254, 255},
+                    {38, 40, 52, 255}, {255, 255, 255, 255}, {236, 222, 242, 255}, {255, 255, 255, 225}, true);
+    default:
+        return make({252, 253, 255, 255}, {94, 138, 214, 225}, {176, 202, 242, 150}, {40, 46, 68, 255},
+                    {255, 255, 255, 255}, {42, 62, 118, 255}, {58, 106, 198, 255}, {52, 58, 82, 225}, false);
+    }
+}
+
 void draw_theme_background(SDL_Renderer *r, const UiTheme &theme, const std::vector<StarPoint> &stars, float time,
                            bool animate) {
     if (theme.id == ThemeId::SoraSky8Bit) {
@@ -196,15 +287,20 @@ void draw_theme_background(SDL_Renderer *r, const UiTheme &theme, const std::vec
     }
 }
 
-void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, bool clock_333) {
+void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, bool clock_333,
+                   const TextBoxPrefs &box) {
     std::ofstream out(data_dir + "/ui.cfg", std::ios::trunc);
     if (!out) return;
     out << "theme=" << static_cast<int>(theme) << '\n';
     out << "animate_bg=" << (animate_bg ? 1 : 0) << '\n';
     out << "clock_333=" << (clock_333 ? 1 : 0) << '\n';
+    out << "box_opacity=" << box.opacity_pct << '\n';
+    out << "box_color=" << static_cast<int>(box.color) << '\n';
+    out << "box_size=" << static_cast<int>(box.size) << '\n';
 }
 
-void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333) {
+void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333,
+                   TextBoxPrefs &box) {
     std::ifstream in(data_dir + "/ui.cfg");
     if (!in) return;
     for (std::string line; std::getline(in, line);) {
@@ -216,6 +312,15 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
             animate_bg = (std::atoi(line.c_str() + 11) != 0);
         } else if (line.rfind("clock_333=", 0) == 0) {
             clock_333 = (std::atoi(line.c_str() + 10) != 0);
+        } else if (line.rfind("box_opacity=", 0) == 0) {
+            const int v = std::atoi(line.c_str() + 12);
+            box.opacity_pct = std::max(25, std::min(100, v));
+        } else if (line.rfind("box_color=", 0) == 0) {
+            const int v = std::atoi(line.c_str() + 10);
+            if (v >= 0 && v < static_cast<int>(BoxColorId::Count)) box.color = static_cast<BoxColorId>(v);
+        } else if (line.rfind("box_size=", 0) == 0) {
+            const int v = std::atoi(line.c_str() + 9);
+            if (v >= 0 && v < static_cast<int>(BoxSizeId::Count)) box.size = static_cast<BoxSizeId>(v);
         }
     }
 }
