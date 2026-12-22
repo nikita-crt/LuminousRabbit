@@ -46,7 +46,14 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/sa
 
 Because this repo contains **no game files**, anyone who owns a legal PC copy of *Yosuga no Sora* can play it in **3 steps**:
 
-### 1. Convert your PC game data
+### Easiest Way on Windows (GUI — no terminal needed!)
+
+1. Download **`LuminousRabbit-Windows-and-PSP.zip`** from the latest GitHub Release / Actions artifact and extract it.
+2. Double-click **`LuminousRabbitSetup.exe`**.
+3. Pick your legal *Yosuga no Sora* PC folder, pick an output folder (e.g., `E:\PSP\GAME\LuminousRabbit\` or a folder on your Desktop), choose whether to include **Voices (~944 MB)** and **Opening Movies (~29 MB)**, and click **`Convert & Prepare`**.
+4. When done, click **`Play on PC`** (runs native `LuminousRabbit.exe`!) or **`Open Folder`** to copy `EBOOT.PBP` + `data/` to your PSP / PPSSPP.
+
+### Manual Way (Linux / CLI)
 Requirements: `python3`, `pillow`, `gcc`, and `ffmpeg` (optional, only for movies).
 
 ```bash

@@ -1,0 +1,141 @@
+name: Build & Release
+
+# Builds PSP EBOOT.PBP, native Windows LuminousRabbit.exe, and the Sora Summer
+# GUI converter (LuminousRabbitSetup.exe). ZERO copyrighted game files are ever
+# built, bundled, or uploaded — players supply their own legal PC copy.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  psp:
+    name: PSP (EBOOT.PBP)
+    runs-on: ubuntu-latest
+    container: pspdev/pspdev:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure & build EBOOT.PBP
+        run: |
+          psp-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ls -lh build/EBOOT.PBP
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: psp-eboot
+          path: build/EBOOT.PBP
+
+  windows-build:
+    name: Windows (LuminousRabbit.exe + Setup.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libpng
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_ttf
+            mingw-w64-ucrt-x86_64-SDL2_image
+            mingw-w64-ucrt-x86_64-SDL2_mixer
+
+      - name: Build tlg2png.exe & LuminousRabbit.exe
+        shell: msys2 {0}
+        run: |
+          mkdir -p dist_win/pc_bin
+          gcc -O3 -Wall -Wextra tools/tlg2png.c -lpng -lz -o dist_win/tlg2png.exe
+          g++ -std=c++17 -O2 -Wall -Wextra -mwindows \
+            src/main.cpp src/museum.cpp src/music_player.cpp \
+            src/soft_ui.cpp src/theme.cpp src/vn_engine.cpp \
+            $(pkg-config --cflags --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer) \
+            -o dist_win/pc_bin/LuminousRabbit.exe
+          # Collect runtime DLL dependencies for both binaries (zero manual installs!)
+          ldd dist_win/tlg2png.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u | xargs -r cp -t dist_win/
+          ldd dist_win/pc_bin/LuminousRabbit.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u | xargs -r cp -t dist_win/pc_bin/
+          ls -lh dist_win/tlg2png.exe dist_win/pc_bin/LuminousRabbit.exe
+
+      - name: Set up Python & build LuminousRabbitSetup.exe
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bundle GUI installer with PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip pillow pyinstaller
+          python -c "from PIL import Image; Image.open('assets/logo_120.png').convert('RGBA').save('assets/logo.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128)])"
+          pyinstaller --noconfirm --onefile --windowed `
+            --name LuminousRabbitSetup `
+            --icon assets/logo.ico `
+            --add-data "tools/xp3_extract.py;." `
+            --add-data "tools/kag_compile.py;." `
+            --add-data "tools/build_psp_data.py;." `
+            --add-data "tools/convert_movies.py;." `
+            --add-data "assets/logo_120.png;." `
+            --add-binary "dist_win/tlg2png.exe;." `
+            --add-binary "dist_win/*.dll;." `
+            tools/setup_gui.py
+          Copy-Item dist/LuminousRabbitSetup.exe dist_win/LuminousRabbitSetup.exe
+          Remove-Item dist_win/tlg2png.exe, dist_win/*.dll -Force
+          Remove-Item assets/logo.ico -Force -ErrorAction SilentlyContinue
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-bundle
+          path: dist_win
+
+  release:
+    name: Package & Release
+    needs: [psp, windows-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: psp-eboot
+          path: bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-bundle
+          path: bundle
+
+      - name: Zip Windows + PSP bundle (engine only, zero game assets)
+        run: |
+          ls -la bundle
+          ls -la bundle/pc_bin
+          cd bundle && zip -r ../LuminousRabbit-Windows-and-PSP.zip .
+          ls -lh ../LuminousRabbit-Windows-and-PSP.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LuminousRabbit-Windows-and-PSP
+          path: LuminousRabbit-Windows-and-PSP.zip
+
+      - name: Attach to GitHub Release on version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            bundle/EBOOT.PBP
+            LuminousRabbit-Windows-and-PSP.zip
