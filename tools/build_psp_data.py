@@ -163,6 +163,7 @@ def main() -> int:
     parser.add_argument("--scenarios", nargs="*", default=None, help="Scenario stems (default: all)")
     parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 4), help="Parallel worker threads")
     parser.add_argument("--optimize-png", action="store_true", help="Run slower Pillow PNG optimize pass")
+    parser.add_argument("--include-voices", action="store_true", help="Also extract voice.xp3 .ogg lines (~900 MB)")
     args = parser.parse_args()
 
     t0 = time.monotonic()
@@ -316,6 +317,24 @@ def main() -> int:
             n_se += 1
         else:
             missing_se.append(name)
+
+    n_voice = 0
+    if args.include_voices:
+        voice_p = args.game_dir / "voice.xp3"
+        if voice_p.is_file():
+            voice_out = out / "voice"
+            voice_out.mkdir(parents=True, exist_ok=True)
+            print("Extracting optional voice.xp3 .ogg files...", flush=True)
+            with voice_p.open("rb") as fp:
+                for entry in xp3_extract.open_xp3(voice_p):
+                    ep = Path(entry.name)
+                    if ep.suffix.lower() != ".ogg":
+                        continue
+                    dest = voice_out / f"{ep.stem.lower()}.ogg"
+                    if not dest.is_file():
+                        dest.write_bytes(xp3_extract.read_entry(fp, entry))
+                    n_voice += 1
+            print(f"  voices={n_voice}", flush=True)
 
     shutil.rmtree(tmp_dir, ignore_errors=True)
 

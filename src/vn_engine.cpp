@@ -18,7 +18,11 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr std::size_t kMaxBacklog = 40;
+constexpr std::size_t kMaxBacklog = 48;
+constexpr std::size_t kMaxRollback = 32;
+constexpr int kChSfx = 0;
+constexpr int kChVoice = 1;
+constexpr int kChEnvSe = 2;
 
 enum Opcode : std::uint8_t {
     OP_TEXT = 1,
@@ -43,6 +47,12 @@ enum Opcode : std::uint8_t {
     OP_IF = 20,
     OP_JUMP = 21,
     OP_FLASH = 22,
+    OP_ENV_SE = 23,
+    OP_STOP_ENV_SE = 24,
+    OP_MOVE = 25,
+    OP_LEAVE = 26,
+    OP_CAMERA = 27,
+    OP_TONE = 28,
 };
 
 std::string lower_str(std::string s) {
@@ -90,7 +100,87 @@ bool parse_color_name(const std::string &name, SDL_Color &out) {
     return false;
 }
 
+std::string now_timestamp() {
+    const std::time_t t = std::time(nullptr);
+    std::tm *lt = std::localtime(&t);
+    if (lt == nullptr) return "";
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d", lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday,
+                  lt->tm_hour, lt->tm_min);
+    return buf;
+}
+
+std::string sanitize_single_line(std::string s, std::size_t max_len) {
+    for (char &c : s) {
+        if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+    }
+    if (s.size() > max_len) s = s.substr(0, max_len - 2) + "..";
+    return s;
+}
+
+std::string slot_path(const std::string &data_dir, int slot) {
+    return data_dir + "/save_" + std::to_string(slot) + ".dat";
+}
+
+bool read_save_file(const std::string &path, SaveState &out) {
+    std::ifstream in(path);
+    if (!in) return false;
+    out = SaveState{};
+    if (!std::getline(in, out.scenario)) return false;
+    while (!out.scenario.empty() && (out.scenario.back() == '\r' || out.scenario.back() == '\n')) out.scenario.pop_back();
+    if (out.scenario.empty()) return false;
+    std::string pc_line;
+    if (!std::getline(in, pc_line)) return false;
+    out.pc = static_cast<std::size_t>(std::strtoull(pc_line.c_str(), nullptr, 10));
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.rfind("T ", 0) == 0) out.timestamp = line.substr(2);
+        else if (line.rfind("N ", 0) == 0) out.speaker = line.substr(2);
+        else if (line.rfind("L ", 0) == 0) out.snippet = line.substr(2);
+        else if (line.rfind("B ", 0) == 0) out.bg_name = line.substr(2);
+        else if (line.rfind("S ", 0) == 0)
+            out.play_seconds = static_cast<std::uint64_t>(std::strtoull(line.c_str() + 2, nullptr, 10));
+        else if (line.rfind("F ", 0) == 0) out.flags.push_back(std::atoi(line.c_str() + 2));
+    }
+    return true;
+}
+
+Rgba character_dialogue_color(const std::string &speaker, bool dark_bg, Rgba fallback) {
+    if (speaker.empty()) return fallback;
+    const std::string s = lower_str(speaker);
+    if (s.find("sora") != std::string::npos)
+        return dark_bg ? Rgba{222, 228, 255, 255} : Rgba{64, 72, 138, 255};
+    if (s.find("nao") != std::string::npos)
+        return dark_bg ? Rgba{194, 228, 255, 255} : Rgba{36, 98, 158, 255};
+    if (s.find("akira") != std::string::npos)
+        return dark_bg ? Rgba{255, 222, 186, 255} : Rgba{152, 88, 32, 255};
+    if (s.find("kazuha") != std::string::npos)
+        return dark_bg ? Rgba{232, 206, 255, 255} : Rgba{108, 60, 148, 255};
+    if (s.find("motoka") != std::string::npos)
+        return dark_bg ? Rgba{204, 242, 212, 255} : Rgba{42, 118, 74, 255};
+    if (s.find("ryouhei") != std::string::npos)
+        return dark_bg ? Rgba{200, 218, 236, 255} : Rgba{56, 82, 112, 255};
+    if (s.find("yahiro") != std::string::npos)
+        return dark_bg ? Rgba{248, 204, 212, 255} : Rgba{142, 54, 78, 255};
+    return fallback;
+}
+
+int scale_vol(int master, int chan) {
+    const int pct = std::max(0, std::min(100, (master * chan) / 100));
+    return pct * MIX_MAX_VOLUME / 100;
+}
+
 }  // namespace
+
+std::string format_playtime(std::uint64_t seconds) {
+    const unsigned long long h = static_cast<unsigned long long>(seconds / 3600u);
+    const unsigned long long m = static_cast<unsigned long long>((seconds % 3600u) / 60u);
+    const unsigned long long s = static_cast<unsigned long long>(seconds % 60u);
+    char buf[48];
+    if (h > 0) std::snprintf(buf, sizeof buf, "%llu:%02llu:%02llu", h, m, s);
+    else std::snprintf(buf, sizeof buf, "%02llu:%02llu", m, s);
+    return buf;
+}
 
 std::string to_ascii_safe(const std::string &utf8) {
     std::string out;
@@ -137,12 +227,9 @@ std::vector<std::string> wrap_text(const std::string &text, std::size_t max_cols
         std::size_t j = i;
         while (j < text.size() && text[j] != ' ' && text[j] != '\n') ++j;
         const std::string word = text.substr(i, j - i);
-        if (cur.empty()) {
-            cur = word;
-        } else if (cur.size() + 1 + word.size() <= max_cols) {
-            cur += ' ';
-            cur += word;
-        } else {
+        if (cur.empty()) cur = word;
+        else if (cur.size() + 1 + word.size() <= max_cols) cur += ' ' + word;
+        else {
             lines.push_back(cur);
             cur = word;
         }
@@ -159,7 +246,7 @@ std::vector<std::string> wrap_text(const std::string &text, std::size_t max_cols
 
 VnEngine::VnEngine(SDL_Renderer *renderer, const std::string &data_dir)
     : renderer_(renderer), data_dir_(data_dir) {
-    IMG_Init(IMG_INIT_PNG);
+    IMG_Init(IMG_INIT_PNG | IMG_INIT_JPG);
     if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) == 0) {
         audio_ready_ = true;
         Mix_AllocateChannels(4);
@@ -169,16 +256,82 @@ VnEngine::VnEngine(SDL_Renderer *renderer, const std::string &data_dir)
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
         if (!line.empty()) scenarios_.push_back(line);
     }
-    load_global_flags();
+    load_global_data();
+    load_read_hashes();
+    apply_volumes();
 }
 
 VnEngine::~VnEngine() {
+    if (dirty_global_) save_global_data();
+    save_read_hashes();
     stop_audio();
     clear_prev_bg();
     if (bg_texture_ != nullptr) SDL_DestroyTexture(bg_texture_);
     clear_char_textures();
     if (audio_ready_) Mix_CloseAudio();
     IMG_Quit();
+}
+
+void VnEngine::set_textbox_prefs(const TextBoxPrefs &prefs) {
+    textbox_prefs_ = prefs;
+    apply_volumes();
+}
+
+void VnEngine::apply_volumes() {
+    if (!audio_ready_) return;
+    Mix_VolumeMusic(scale_vol(textbox_prefs_.vol_master, textbox_prefs_.vol_bgm));
+    Mix_Volume(kChSfx, scale_vol(textbox_prefs_.vol_master, textbox_prefs_.vol_sfx));
+    Mix_Volume(kChEnvSe, scale_vol(textbox_prefs_.vol_master, textbox_prefs_.vol_sfx * 75 / 100));
+    Mix_Volume(kChVoice, scale_vol(textbox_prefs_.vol_master, textbox_prefs_.vol_voice));
+}
+
+bool VnEngine::is_cg_seen(const std::string &stem) const {
+    return seen_cgs_.count(lower_str(stem)) > 0;
+}
+
+bool VnEngine::is_scenario_visited(const std::string &stem) const {
+    return visited_scenarios_.count(lower_str(stem)) > 0;
+}
+
+void VnEngine::show_toast(const std::string &msg, float duration) {
+    toast_msg_ = msg;
+    toast_until_ = last_elapsed_ + duration;
+}
+
+void VnEngine::tick_playtime(float elapsed) {
+    if (last_playtime_tick_ < 0.f) {
+        last_playtime_tick_ = elapsed;
+        return;
+    }
+    if (elapsed - last_playtime_tick_ >= 1.0f) {
+        const std::uint64_t delta = static_cast<std::uint64_t>(elapsed - last_playtime_tick_);
+        play_seconds_ += delta;
+        last_playtime_tick_ += static_cast<float>(delta);
+        dirty_global_ = true;
+    }
+}
+
+std::uint64_t VnEngine::hash_line(const std::string &scenario, std::size_t pc, const std::string &line) const {
+    std::uint64_t h = 14695981039346656037ull;
+    auto mix = [&](const std::string &s) {
+        for (unsigned char c : s) {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        h ^= 0xFFu;
+        h *= 1099511628211ull;
+    };
+    mix(lower_str(scenario));
+    mix(std::to_string(pc));
+    mix(line);
+    return h;
+}
+
+void VnEngine::mark_line_read(const std::string &scenario, std::size_t pc, const std::string &line) {
+    if (line.empty()) return;
+    const std::uint64_t h = hash_line(scenario, pc, line);
+    cur_line_was_read_ = (read_hashes_.count(h) > 0);
+    if (!cur_line_was_read_) read_hashes_.insert(h);
 }
 
 const std::string &VnEngine::str(std::uint32_t id) const {
@@ -203,34 +356,90 @@ bool VnEngine::eval_condition(const std::string &raw_expr) const {
         negate = true;
         expr.erase(expr.begin());
     }
-
     bool res = false;
     const std::string low = lower_str(expr);
     if (low.find("isrecollect") != std::string::npos) {
         res = false;
     } else if (low.find("chkglobalflagon") != std::string::npos) {
         const std::size_t lp = low.find('(');
-        const int id = (lp != std::string::npos) ? std::atoi(low.c_str() + lp + 1) : 0;
-        res = global_flags_.count(id) > 0;
+        res = global_flags_.count((lp != std::string::npos) ? std::atoi(low.c_str() + lp + 1) : 0) > 0;
     } else if (low.find("chkflagon") != std::string::npos) {
         const std::size_t lp = low.find('(');
-        const int id = (lp != std::string::npos) ? std::atoi(low.c_str() + lp + 1) : 0;
-        res = flags_.count(id) > 0;
+        res = flags_.count((lp != std::string::npos) ? std::atoi(low.c_str() + lp + 1) : 0) > 0;
     } else if (low.find("chkselect") != std::string::npos) {
         const std::size_t lp = low.find('(');
-        const int id = (lp != std::string::npos) ? std::atoi(low.c_str() + lp + 1) : 0;
-        res = (last_select_ == id);
+        res = (last_select_ == ((lp != std::string::npos) ? std::atoi(low.c_str() + lp + 1) : 0));
     }
     return negate ? !res : res;
 }
 
-void VnEngine::push_backlog(const std::string &speaker, const std::string &line) {
+void VnEngine::push_backlog(const std::string &speaker, const std::string &voice, const std::string &line,
+                            const std::string &scenario, std::size_t pc) {
     if (line.empty()) return;
-    if (!backlog_.empty() && backlog_.back().speaker == speaker && backlog_.back().line == line) return;
-    backlog_.push_back(BacklogEntry{speaker, line});
-    if (backlog_.size() > kMaxBacklog) {
-        backlog_.erase(backlog_.begin());
+    if (!backlog_.empty() && backlog_.back().scenario == scenario && backlog_.back().pc == pc) return;
+    backlog_.push_back(BacklogEntry{speaker, voice, line, scenario, pc});
+    if (backlog_.size() > kMaxBacklog) backlog_.erase(backlog_.begin());
+}
+
+void VnEngine::capture_rollback() {
+    if (current_scenario_.empty() || line_.empty()) return;
+    RollbackSnapshot snap;
+    snap.scenario = current_scenario_;
+    snap.pc = pc_;
+    snap.speaker = speaker_;
+    snap.voice = voice_;
+    snap.line = line_;
+    snap.bg_name = bg_name_;
+    snap.blackout = blackout_;
+    snap.bgm_name = bgm_name_;
+    snap.env_se_name = env_se_name_;
+    snap.tone_type = tone_type_;
+    snap.flags = flags_;
+    for (const CharSlot &c : chars_) {
+        if (!c.leaving) snap.chars.push_back(SnapshotChar{c.file, c.x, c.y, c.order});
     }
+    rollback_stack_.push_back(std::move(snap));
+    if (rollback_stack_.size() > kMaxRollback) rollback_stack_.erase(rollback_stack_.begin());
+}
+
+bool VnEngine::restore_snapshot(const RollbackSnapshot &snap) {
+    flags_ = snap.flags;
+    if (snap.scenario != current_scenario_) {
+        if (!load_scenario(snap.scenario, 0)) return false;
+    }
+    pc_ = std::min(snap.pc, ops_.size());
+    speaker_ = snap.speaker;
+    voice_ = snap.voice;
+    line_ = snap.line;
+    blackout_ = snap.blackout;
+    tone_type_ = snap.tone_type;
+    if (!snap.bg_name.empty()) set_bg(snap.bg_name, false);
+    clear_char_textures();
+    for (const SnapshotChar &sc : snap.chars) set_char(sc.file, sc.x, sc.y, sc.order, false);
+    if (snap.bgm_name.empty()) stop_bgm(0);
+    else play_bgm(snap.bgm_name, 0);
+    if (snap.env_se_name.empty()) stop_env_se();
+    else play_env_se(snap.env_se_name);
+    if (!voice_.empty()) play_voice(voice_);
+    choosing_ = false;
+    pending_choices_.clear();
+    waiting_ = true;
+    line_fully_shown_ = true;
+    line_done_elapsed_ = last_elapsed_;
+    return true;
+}
+
+void VnEngine::rollback() {
+    if (rollback_stack_.size() <= 1) {
+        show_toast("Start of history");
+        return;
+    }
+    rollback_stack_.pop_back();  // remove current
+    const RollbackSnapshot target = rollback_stack_.back();
+    skip_mode_ = false;
+    auto_mode_ = false;
+    restore_snapshot(target);
+    show_toast("Rolled back");
 }
 
 void VnEngine::clear_char_textures() {
@@ -256,16 +465,22 @@ void VnEngine::stop_audio() {
         bgm_name_.clear();
     }
     if (se_ != nullptr) {
-        Mix_HaltChannel(-1);
+        Mix_HaltChannel(kChSfx);
         Mix_FreeChunk(se_);
         se_ = nullptr;
     }
+    if (voice_chunk_ != nullptr) {
+        Mix_HaltChannel(kChVoice);
+        Mix_FreeChunk(voice_chunk_);
+        voice_chunk_ = nullptr;
+    }
+    stop_env_se();
     playing_label_.clear();
 }
 
 bool VnEngine::is_audio_playing() const {
     if (!audio_ready_) return false;
-    return Mix_PlayingMusic() != 0 || Mix_Playing(-1) > 0;
+    return Mix_PlayingMusic() != 0 || Mix_Playing(kChSfx) > 0;
 }
 
 bool VnEngine::play_file_bgm(const std::string &full_path, const std::string &label) {
@@ -276,6 +491,7 @@ bool VnEngine::play_file_bgm(const std::string &full_path, const std::string &la
     bgm_ = next;
     bgm_name_ = label;
     playing_label_ = label;
+    apply_volumes();
     Mix_PlayMusic(bgm_, -1);
     return true;
 }
@@ -287,7 +503,8 @@ bool VnEngine::play_file_se(const std::string &full_path, const std::string &lab
     stop_audio();
     se_ = chunk;
     playing_label_ = label;
-    Mix_PlayChannel(-1, se_, 0);
+    apply_volumes();
+    Mix_PlayChannel(kChSfx, se_, 0);
     return true;
 }
 
@@ -297,7 +514,7 @@ bool VnEngine::has_save_file() const {
 }
 
 void VnEngine::trigger_flash(const std::string &color_str, int duration_ms) {
-    if (!textbox_prefs_.screen_effects) return;
+    if (!textbox_prefs_.screen_effects || skip_mode_) return;
     SDL_Color col{255, 255, 255, 255};
     parse_color_name(color_str, col);
     flash_color_ = col;
@@ -313,7 +530,7 @@ void VnEngine::set_bg(const std::string &name, bool allow_fade) {
     if (key == bg_name_ && (bg_texture_ != nullptr || bg_is_solid_)) return;
 
     auto start_bg_fade = [&]() {
-        if (!allow_fade || !textbox_prefs_.screen_effects) {
+        if (!allow_fade || !textbox_prefs_.screen_effects || skip_mode_) {
             clear_prev_bg();
             return;
         }
@@ -345,6 +562,7 @@ void VnEngine::set_bg(const std::string &name, bool allow_fade) {
     if (next_tex == nullptr) return;
     SDL_SetTextureBlendMode(next_tex, SDL_BLENDMODE_BLEND);
 
+    if (seen_cgs_.insert(key).second) dirty_global_ = true;
     start_bg_fade();
     bg_texture_ = next_tex;
     bg_is_solid_ = false;
@@ -364,19 +582,47 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
     if (tex == nullptr) return;
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
-    const float fade_t = (allow_fade && textbox_prefs_.screen_effects) ? last_elapsed_ : -1.f;
+    const float fade_t = (allow_fade && textbox_prefs_.screen_effects && !skip_mode_) ? last_elapsed_ : -1.f;
     const std::string prefix = key.substr(0, std::min<std::size_t>(4, key.size()));
     for (CharSlot &slot : chars_) {
         if (slot.file.rfind(prefix, 0) == 0) {
             if (slot.texture != nullptr) SDL_DestroyTexture(slot.texture);
-            slot = CharSlot{key, tex, x, y, w, h, order, fade_t};
+            slot = CharSlot{key, tex, x, y, w, h, order, fade_t, x, y, x, y, -1.f, 0.5f, false};
             std::sort(chars_.begin(), chars_.end(),
                       [](const CharSlot &a, const CharSlot &b) { return a.order < b.order; });
             return;
         }
     }
-    chars_.push_back(CharSlot{key, tex, x, y, w, h, order, fade_t});
+    chars_.push_back(CharSlot{key, tex, x, y, w, h, order, fade_t, x, y, x, y, -1.f, 0.5f, false});
     std::sort(chars_.begin(), chars_.end(), [](const CharSlot &a, const CharSlot &b) { return a.order < b.order; });
+}
+
+void VnEngine::move_char(const std::string &id, int mx, int my, int time_ms, bool leaving) {
+    (void)id;
+    // Animate the most recently placed matching slot (or top slot if JP character name id is used).
+    if (chars_.empty()) return;
+    CharSlot &slot = chars_.back();
+    slot.move_from_x = slot.x;
+    slot.move_from_y = slot.y;
+    slot.move_to_x = slot.x + mx;
+    slot.move_to_y = slot.y + my;
+    slot.move_start = last_elapsed_;
+    slot.move_dur = std::max(0.15f, static_cast<float>(time_ms) / 1000.f * effects_speed_mul(textbox_prefs_.effects_speed));
+    slot.leaving = leaving;
+}
+
+void VnEngine::set_camera(int x, int y, int time_ms) {
+    cam_from_x_ = cam_to_x_;
+    cam_from_y_ = cam_to_y_;
+    // Clamp subtle pan so edges never leave awkward gaps on 480x272.
+    cam_to_x_ = std::max(-16, std::min(16, x / 16));
+    cam_to_y_ = std::max(-10, std::min(10, y / 20));
+    cam_start_ = last_elapsed_;
+    cam_dur_ = std::max(0.2f, static_cast<float>(time_ms) / 1000.f * effects_speed_mul(textbox_prefs_.effects_speed));
+}
+
+void VnEngine::set_tone(const std::string &tone_type) {
+    tone_type_ = lower_str(tone_type);
 }
 
 void VnEngine::clear_chars(const std::string &id) {
@@ -385,15 +631,18 @@ void VnEngine::clear_chars(const std::string &id) {
         return;
     }
     const std::string prefix = lower_str(id).substr(0, std::min<std::size_t>(4, id.size()));
+    bool removed = false;
     chars_.erase(std::remove_if(chars_.begin(), chars_.end(),
                                 [&](CharSlot &slot) {
                                     if (slot.file.rfind(prefix, 0) == 0) {
                                         if (slot.texture != nullptr) SDL_DestroyTexture(slot.texture);
+                                        removed = true;
                                         return true;
                                     }
                                     return false;
                                 }),
                  chars_.end());
+    (void)removed;
 }
 
 void VnEngine::play_bgm(const std::string &name, int fade_ms) {
@@ -409,6 +658,7 @@ void VnEngine::play_bgm(const std::string &name, int fade_ms) {
     }
     bgm_ = next;
     bgm_name_ = key;
+    apply_volumes();
     if (fade_ms > 0) Mix_FadeInMusic(bgm_, -1, fade_ms);
     else Mix_PlayMusic(bgm_, -1);
 }
@@ -421,16 +671,67 @@ void VnEngine::stop_bgm(int fade_ms) {
 }
 
 void VnEngine::play_se(const std::string &name) {
-    if (!audio_ready_ || name.empty()) return;
-    const std::string path = data_dir_ + "/se/" + lower_str(name) + ".ogg";
+    if (!audio_ready_ || name.empty() || skip_mode_) return;
+    std::string key = lower_str(name);
+    std::string path = data_dir_ + "/se/" + key + ".ogg";
     Mix_Chunk *chunk = Mix_LoadWAV(path.c_str());
+    if (chunk == nullptr && !key.empty() && std::isdigit(static_cast<unsigned char>(key[0]))) {
+        path = data_dir_ + "/se/se" + key + ".ogg";
+        chunk = Mix_LoadWAV(path.c_str());
+    }
     if (chunk == nullptr) return;
     if (se_ != nullptr) {
-        Mix_HaltChannel(-1);
+        Mix_HaltChannel(kChSfx);
         Mix_FreeChunk(se_);
     }
     se_ = chunk;
-    Mix_PlayChannel(-1, se_, 0);
+    apply_volumes();
+    Mix_PlayChannel(kChSfx, se_, 0);
+}
+
+void VnEngine::play_env_se(const std::string &name) {
+    if (!audio_ready_ || name.empty()) return;
+    const std::string key = lower_str(name);
+    if (key == env_se_name_ && Mix_Playing(kChEnvSe)) return;
+    const std::string path = data_dir_ + "/se/" + key + ".ogg";
+    Mix_Chunk *chunk = Mix_LoadWAV(path.c_str());
+    if (chunk == nullptr) return;
+    if (env_se_chunk_ != nullptr) {
+        Mix_HaltChannel(kChEnvSe);
+        Mix_FreeChunk(env_se_chunk_);
+    }
+    env_se_chunk_ = chunk;
+    env_se_name_ = key;
+    apply_volumes();
+    Mix_PlayChannel(kChEnvSe, env_se_chunk_, -1);
+}
+
+void VnEngine::stop_env_se() {
+    if (env_se_chunk_ != nullptr) {
+        Mix_HaltChannel(kChEnvSe);
+        Mix_FreeChunk(env_se_chunk_);
+        env_se_chunk_ = nullptr;
+    }
+    env_se_name_.clear();
+}
+
+void VnEngine::play_voice(const std::string &name) {
+    if (!audio_ready_ || name.empty() || skip_mode_) return;
+    const std::string path = data_dir_ + "/voice/" + lower_str(name) + ".ogg";
+    Mix_Chunk *chunk = Mix_LoadWAV(path.c_str());
+    if (chunk == nullptr) return;
+    if (voice_chunk_ != nullptr) {
+        Mix_HaltChannel(kChVoice);
+        Mix_FreeChunk(voice_chunk_);
+    }
+    voice_chunk_ = chunk;
+    apply_volumes();
+    Mix_PlayChannel(kChVoice, voice_chunk_, 0);
+}
+
+void VnEngine::replay_voice() {
+    if (!voice_.empty()) play_voice(voice_);
+    else show_toast("No voice file");
 }
 
 bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc) {
@@ -473,10 +774,12 @@ bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc) {
     }
 
     current_scenario_ = resolved;
+    if (visited_scenarios_.insert(lower_str(resolved)).second) dirty_global_ = true;
     ops_ = std::move(new_ops);
     strings_ = std::move(new_strings);
     pc_ = std::min(start_pc, ops_.size());
     speaker_.clear();
+    voice_.clear();
     line_.clear();
     pending_choices_.clear();
     choosing_ = false;
@@ -486,6 +789,7 @@ bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc) {
     ended_ = false;
     ui_hidden_ = false;
     blackout_ = false;
+    tone_type_.clear();
     if (start_pc == 0) clear_char_textures();
     run_until_pause();
     return true;
@@ -493,45 +797,7 @@ bool VnEngine::load_scenario(const std::string &stem, std::size_t start_pc) {
 
 bool VnEngine::start(bool resume) {
     if (scenarios_.empty()) return false;
-    if (resume) {
-        SaveState saved;
-        if (load_progress(saved) && !saved.scenario.empty()) {
-            // Also restore any persisted local flags.
-            flags_.clear();
-            {
-                std::ifstream in(data_dir_ + "/save.dat");
-                std::string dummy;
-                std::size_t dummy_pc = 0;
-                std::getline(in, dummy);
-                in >> dummy_pc;
-                std::string tag;
-                int fid = 0;
-                while (in >> tag >> fid) {
-                    if (tag == "F") flags_.insert(fid);
-                }
-            }
-            if (load_scenario(saved.scenario, 0)) {
-                while (pc_ < saved.pc && pc_ < ops_.size()) {
-                    const Instruction &ins = ops_[pc_++];
-                    if (ins.opcode == OP_CG && !ins.args.empty()) set_bg(str(ins.args[0]), false);
-                    else if (ins.opcode == OP_CHAR && ins.args.size() >= 4)
-                        set_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()),
-                                 std::atoi(str(ins.args[2]).c_str()), std::atoi(str(ins.args[3]).c_str()), false);
-                    else if (ins.opcode == OP_CLEAR_CHAR) clear_chars(ins.args.empty() ? "" : str(ins.args[0]));
-                    else if (ins.opcode == OP_BGM && !ins.args.empty()) play_bgm(str(ins.args[0]), 0);
-                    else if (ins.opcode == OP_STOP_BGM) stop_bgm(0);
-                    else if (ins.opcode == OP_BLACKOUT) blackout_ = true;
-                    else if (ins.opcode == OP_ON_FLAG && !ins.args.empty()) flags_.insert(std::atoi(str(ins.args[0]).c_str()));
-                    else if (ins.opcode == OP_ON_GLOBAL_FLAG && !ins.args.empty())
-                        global_flags_.insert(std::atoi(str(ins.args[0]).c_str()));
-                }
-                waiting_ = false;
-                run_until_pause();
-                return true;
-            }
-        }
-    }
-    // Start at the real prologue (00_z000) when available so flags & choices work from the beginning.
+    if (resume && load_state_file(data_dir_ + "/save.dat")) return true;
     const std::string prologue = resolve_scenario_name("00_z000");
     if (std::find(scenarios_.begin(), scenarios_.end(), prologue) != scenarios_.end()) {
         return load_scenario(prologue, 0);
@@ -546,11 +812,19 @@ void VnEngine::run_until_pause() {
         case OP_TEXT:
             if (ins.args.size() >= 3) {
                 speaker_ = to_ascii_safe(str(ins.args[0]));
+                voice_ = str(ins.args[1]);
                 line_ = to_ascii_safe(str(ins.args[2]));
-                push_backlog(speaker_, line_);
+                mark_line_read(current_scenario_, pc_, line_);
+                push_backlog(speaker_, voice_, line_, current_scenario_, pc_);
+                capture_rollback();
+                if (!voice_.empty()) play_voice(voice_);
+                if (skip_mode_ && textbox_prefs_.skip_read_only && !cur_line_was_read_) {
+                    skip_mode_ = false;
+                    show_toast("Unread line — skip paused");
+                }
                 line_start_elapsed_ = last_elapsed_;
                 line_done_elapsed_ = -1.f;
-                line_fully_shown_ = (text_speed_cps(textbox_prefs_.text_speed) <= 0.f);
+                line_fully_shown_ = skip_mode_ || (text_speed_cps(textbox_prefs_.text_speed) <= 0.f);
                 waiting_ = true;
             }
             break;
@@ -565,6 +839,24 @@ void VnEngine::run_until_pause() {
         case OP_CLEAR_CHAR:
             clear_chars(ins.args.empty() ? "" : str(ins.args[0]));
             break;
+        case OP_MOVE:
+            if (ins.args.size() >= 4)
+                move_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()), std::atoi(str(ins.args[2]).c_str()),
+                          std::atoi(str(ins.args[3]).c_str()), false);
+            break;
+        case OP_LEAVE:
+            if (ins.args.size() >= 4)
+                move_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()), std::atoi(str(ins.args[2]).c_str()),
+                          std::atoi(str(ins.args[3]).c_str()), true);
+            break;
+        case OP_CAMERA:
+            if (ins.args.size() >= 3)
+                set_camera(std::atoi(str(ins.args[0]).c_str()), std::atoi(str(ins.args[1]).c_str()),
+                           std::atoi(str(ins.args[2]).c_str()));
+            break;
+        case OP_TONE:
+            if (!ins.args.empty()) set_tone(str(ins.args[0]));
+            break;
         case OP_BGM:
             if (!ins.args.empty())
                 play_bgm(str(ins.args[0]), ins.args.size() >= 2 ? std::atoi(str(ins.args[1]).c_str()) : 0);
@@ -576,7 +868,13 @@ void VnEngine::run_until_pause() {
             if (!ins.args.empty()) play_se(str(ins.args[0]));
             break;
         case OP_STOP_SE:
-            if (audio_ready_) Mix_HaltChannel(-1);
+            if (audio_ready_) Mix_HaltChannel(kChSfx);
+            break;
+        case OP_ENV_SE:
+            if (!ins.args.empty()) play_env_se(str(ins.args[0]));
+            break;
+        case OP_STOP_ENV_SE:
+            stop_env_se();
             break;
         case OP_BLACKOUT:
             blackout_ = true;
@@ -598,6 +896,8 @@ void VnEngine::run_until_pause() {
             break;
         case OP_START_SELECT:
             if (!pending_choices_.empty()) {
+                skip_mode_ = false;
+                auto_mode_ = false;
                 choosing_ = true;
                 choice_sel_ = 0;
             }
@@ -608,7 +908,8 @@ void VnEngine::run_until_pause() {
         case OP_ON_GLOBAL_FLAG:
             if (!ins.args.empty()) {
                 global_flags_.insert(std::atoi(str(ins.args[0]).c_str()));
-                save_global_flags();
+                dirty_global_ = true;
+                save_global_data();
             }
             break;
         case OP_IF:
@@ -651,18 +952,40 @@ void VnEngine::move_choice(int delta) {
 
 void VnEngine::toggle_backlog() {
     backlog_open_ = !backlog_open_;
-    if (backlog_open_) backlog_scroll_ = 0;
+    if (backlog_open_) backlog_sel_ = backlog_.empty() ? 0 : static_cast<int>(backlog_.size()) - 1;
 }
 
 void VnEngine::scroll_backlog(int delta) {
-    if (!backlog_open_) return;
-    const int max_scroll = std::max(0, static_cast<int>(backlog_.size()) - 4);
-    backlog_scroll_ = std::max(0, std::min(max_scroll, backlog_scroll_ + delta));
+    if (!backlog_open_ || backlog_.empty()) return;
+    const int n = static_cast<int>(backlog_.size());
+    backlog_sel_ = std::max(0, std::min(n - 1, backlog_sel_ + delta));
+}
+
+void VnEngine::backlog_confirm() {
+    if (!backlog_open_ || backlog_.empty()) return;
+    const BacklogEntry &e = backlog_[static_cast<std::size_t>(backlog_sel_)];
+    // Try jumping straight to the matching rollback snapshot first; otherwise replay voice & close.
+    for (int i = static_cast<int>(rollback_stack_.size()) - 1; i >= 0; --i) {
+        if (rollback_stack_[static_cast<std::size_t>(i)].scenario == e.scenario &&
+            rollback_stack_[static_cast<std::size_t>(i)].pc == e.pc) {
+            const RollbackSnapshot snap = rollback_stack_[static_cast<std::size_t>(i)];
+            backlog_open_ = false;
+            restore_snapshot(snap);
+            show_toast("Jumped to line");
+            return;
+        }
+    }
+    if (!e.voice.empty()) {
+        play_voice(e.voice);
+        show_toast("Replaying voice");
+    } else {
+        backlog_open_ = false;
+    }
 }
 
 void VnEngine::advance() {
     if (backlog_open_) {
-        backlog_open_ = false;
+        backlog_confirm();
         return;
     }
     if (ui_hidden_) {
@@ -710,9 +1033,7 @@ void VnEngine::render_choices(float elapsed) const {
     if (pending_choices_.empty()) return;
     SoftText &st = soft_text();
     const int count = static_cast<int>(pending_choices_.size());
-    const int bw = 376;
-    const int bh = 34;
-    const int gap = 11;
+    const int bw = 376, bh = 34, gap = 11;
     const int total_h = count * bh + (count - 1) * gap;
     const int x = (kScreenW - bw) / 2;
     const int start_y = (180 - total_h) / 2;
@@ -746,24 +1067,25 @@ void VnEngine::render_choices(float elapsed) const {
     }
 
     ui_fill_round_rect(renderer_, kScreenW / 2 - 96, start_y + total_h + 12, 192, 19, 9, {22, 32, 62, 172});
-    st.draw_center(kScreenW / 2, start_y + total_h + 15, "Up / Down: Choose    X: Confirm", {248, 250, 255, 255},
+    st.draw_center(kScreenW / 2, start_y + total_h + 15, "Up / Down: Choose    Confirm: Pick", {248, 250, 255, 255},
                    10, FontKind::Body);
 }
 
 void VnEngine::render_backlog() const {
     SoftText &st = soft_text();
-    const Rgba bg = light_theme_ ? Rgba{250, 252, 255, 236} : Rgba{20, 22, 48, 236};
+    const Rgba bg = light_theme_ ? Rgba{250, 252, 255, 238} : Rgba{20, 22, 48, 238};
     const Rgba outer = light_theme_ ? Rgba{94, 138, 214, 230} : Rgba{176, 168, 232, 218};
     const Rgba inner = light_theme_ ? Rgba{168, 196, 240, 145} : Rgba{132, 138, 198, 95};
     const Rgba title_c = light_theme_ ? Rgba{58, 98, 184, 255} : Rgba{244, 218, 162, 255};
     const Rgba txt_c = light_theme_ ? Rgba{42, 48, 68, 255} : Rgba{242, 240, 252, 255};
     const Rgba muted_c = light_theme_ ? Rgba{92, 108, 144, 255} : Rgba{182, 180, 212, 255};
     const Rgba line_c = light_theme_ ? Rgba{172, 198, 238, 180} : Rgba{112, 118, 176, 145};
+    const Rgba sel_bg = light_theme_ ? Rgba{216, 230, 254, 220} : Rgba{64, 70, 126, 210};
 
     ui_draw_double_card(renderer_, 12, 10, kScreenW - 24, kScreenH - 20, 12, bg, outer, inner, {14, 16, 36, 95});
     ui_draw_ribbon_bow(renderer_, 32, 25, title_c, light_theme_ ? Rgba{255, 255, 255, 255} : Rgba{255, 248, 232, 255});
     st.draw(46, 16, "Backlog", title_c, 15, FontKind::Title);
-    st.draw(286, 19, "Up / Down: Scroll   O: Close", muted_c, 10, FontKind::Body);
+    st.draw(198, 20, "Up/Dn: Select   X: Jump/Voice   O: Close", muted_c, 9, FontKind::Body);
     ui_draw_lace_divider(renderer_, 24, 37, kScreenW - 48, line_c, outer);
 
     if (backlog_.empty()) {
@@ -771,49 +1093,51 @@ void VnEngine::render_backlog() const {
         return;
     }
 
+    const int n = static_cast<int>(backlog_.size());
+    const int win_end = std::min(n, std::max(4, backlog_sel_ + 2));
+    const int win_start = std::max(0, win_end - 4);
     int y = 44;
-    const int end_idx = static_cast<int>(backlog_.size()) - backlog_scroll_;
-    const int start_idx = std::max(0, end_idx - 4);
-    for (int i = start_idx; i < end_idx && y < kScreenH - 28; ++i) {
+    for (int i = win_start; i < win_end && y < kScreenH - 28; ++i) {
         const BacklogEntry &e = backlog_[static_cast<std::size_t>(i)];
+        const bool is_sel = (i == backlog_sel_);
+        const auto lines = st.wrap_px(e.line, kScreenW - 78, 11, FontKind::Body);
+        const int shown_lines = std::min<int>(static_cast<int>(lines.size()), 2);
+        const int block_h = (e.speaker.empty() ? 4 : 18) + shown_lines * 13 + 4;
+        if (is_sel) ui_fill_round_rect(renderer_, 24, y - 2, kScreenW - 48, block_h, 8, sel_bg);
         if (!e.speaker.empty()) {
-            ui_draw_diamond(renderer_, 28, y + 7, 2, title_c);
-            st.draw(36, y, e.speaker, title_c, 11, FontKind::Body);
+            ui_draw_diamond(renderer_, 32, y + 7, 2, title_c);
+            st.draw(40, y, e.speaker + (e.voice.empty() ? "" : "  [Voice]"), title_c, 11, FontKind::Body);
             y += 14;
         }
-        const auto lines = st.wrap_px(e.line, kScreenW - 70, 11, FontKind::Body);
-        for (int li = 0; li < static_cast<int>(lines.size()) && li < 3 && y < kScreenH - 24; ++li) {
-            st.draw(36, y, lines[static_cast<std::size_t>(li)], txt_c, 11, FontKind::Body);
+        for (int li = 0; li < shown_lines && y < kScreenH - 24; ++li) {
+            st.draw(40, y, lines[static_cast<std::size_t>(li)], txt_c, 11, FontKind::Body);
             y += 13;
         }
-        if (i + 1 < end_idx && y < kScreenH - 36) {
+        if (i + 1 < win_end && y < kScreenH - 36) {
             ui_draw_lace_divider(renderer_, 32, y + 5, kScreenW - 64, line_c, muted_c);
         }
         y += 11;
     }
 }
 
-namespace {
-Rgba character_dialogue_color(const std::string &speaker, bool dark_bg, Rgba fallback) {
-    if (speaker.empty()) return fallback;
-    const std::string s = lower_str(speaker);
-    if (s.find("sora") != std::string::npos)
-        return dark_bg ? Rgba{222, 228, 255, 255} : Rgba{64, 72, 138, 255};
-    if (s.find("nao") != std::string::npos)
-        return dark_bg ? Rgba{194, 228, 255, 255} : Rgba{36, 98, 158, 255};
-    if (s.find("akira") != std::string::npos)
-        return dark_bg ? Rgba{255, 222, 186, 255} : Rgba{152, 88, 32, 255};
-    if (s.find("kazuha") != std::string::npos)
-        return dark_bg ? Rgba{232, 206, 255, 255} : Rgba{108, 60, 148, 255};
-    if (s.find("motoka") != std::string::npos)
-        return dark_bg ? Rgba{204, 242, 212, 255} : Rgba{42, 118, 74, 255};
-    if (s.find("ryouhei") != std::string::npos)
-        return dark_bg ? Rgba{200, 218, 236, 255} : Rgba{56, 82, 112, 255};
-    if (s.find("yahiro") != std::string::npos)
-        return dark_bg ? Rgba{248, 204, 212, 255} : Rgba{142, 54, 78, 255};
-    return fallback;
+void VnEngine::render_quick_bar(const UiTheme &theme) const {
+    SoftText &st = soft_text();
+    const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
+    const Rgba bg = pal.dark_bg ? Rgba{18, 22, 46, 180} : Rgba{252, 253, 255, 200};
+    const Rgba out = pal.dark_bg ? Rgba{160, 162, 220, 140} : Rgba{112, 152, 218, 175};
+    const Rgba idle = pal.dark_bg ? Rgba{198, 200, 232, 230} : Rgba{68, 86, 126, 230};
+    const int w = 324, h = 14;
+    const int x = (kScreenW - w) / 2;
+    const int y = kScreenH - 14;
+    ui_fill_round_rect(renderer_, x, y, w, h, 7, bg);
+    ui_stroke_round_rect(renderer_, x, y, w, h, 7, out);
+    const char *auto_s = auto_mode_ ? "AUTO*" : "Auto";
+    const char *skip_s = skip_mode_ ? "SKIP*" : "Skip";
+    st.draw(x + 16, y + 1, "QS   QL   Back", idle, 9, FontKind::Body);
+    st.draw(x + 100, y + 1, auto_s, auto_mode_ ? pal.accent : idle, 9, FontKind::Body);
+    st.draw(x + 144, y + 1, skip_s, skip_mode_ ? pal.accent : idle, 9, FontKind::Body);
+    st.draw(x + 188, y + 1, "Log   Voice   Pause", idle, 9, FontKind::Body);
 }
-}  // namespace
 
 void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPrefs &prefs,
                          const std::string &speaker, const std::string &text, float elapsed,
@@ -825,20 +1149,12 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
 
     int bw = 456, bh = 80, font_sz = 12, line_h = 16, max_lines = 4;
     if (prefs.size == BoxSizeId::Compact) {
-        bw = 440;
-        bh = 62;
-        font_sz = 11;
-        line_h = 14;
-        max_lines = 3;
+        bw = 440; bh = 62; font_sz = 11; line_h = 14; max_lines = 3;
     } else if (prefs.size == BoxSizeId::Large) {
-        bw = 464;
-        bh = 98;
-        font_sz = 13;
-        line_h = 17;
-        max_lines = 5;
+        bw = 464; bh = 98; font_sz = 13; line_h = 17; max_lines = 5;
     }
     const int bx = (kScreenW - bw) / 2;
-    const int by = kScreenH - bh - 12;
+    const int by = kScreenH - bh - 15;
 
     const Rgba box_shadow = pal.dark_bg ? Rgba{8, 8, 22, static_cast<std::uint8_t>(prefs.opacity_pct * 85 / 100)}
                                         : Rgba{24, 48, 108, static_cast<std::uint8_t>(prefs.opacity_pct * 52 / 100)};
@@ -863,7 +1179,7 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
     if (is_end_msg) {
         st.draw_shadow(bx + pad_x, by + pad_y + 2, "End of converted scenario.", pal.text,
                        soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, font_sz, body_kind);
-        st.draw_shadow(bx + pad_x, by + pad_y + line_h + 4, "Press X for next scene, or O to return home.",
+        st.draw_shadow(bx + pad_x, by + pad_y + line_h + 4, "Press Confirm for next scene, or Back for menu.",
                        pal.speaker_text, soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, std::max(10, font_sz - 1),
                        body_kind);
     } else {
@@ -893,9 +1209,23 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
 
 void VnEngine::render(float elapsed) {
     last_elapsed_ = elapsed;
+    tick_playtime(elapsed);
+
+    // Smooth camera pan offset
+    int cam_dx = cam_to_x_, cam_dy = cam_to_y_;
+    if (cam_start_ >= 0.f) {
+        const float ct = (elapsed - cam_start_) / std::max(0.05f, cam_dur_);
+        if (ct >= 1.0f) cam_start_ = -1.f;
+        else {
+            const float ease = std::max(0.f, ct);
+            cam_dx = cam_from_x_ + static_cast<int>((cam_to_x_ - cam_from_x_) * ease);
+            cam_dy = cam_from_y_ + static_cast<int>((cam_to_y_ - cam_from_y_) * ease);
+        }
+    }
+    const int bg_margin = (cam_dx != 0 || cam_dy != 0) ? 16 : 0;
 
     auto draw_bg_layer = [&](SDL_Texture *tex, bool is_solid, SDL_Color solid, std::uint8_t alpha) {
-        SDL_Rect full{0, 0, kScreenW, kScreenH};
+        SDL_Rect full{-bg_margin + cam_dx, -bg_margin + cam_dy, kScreenW + bg_margin * 2, kScreenH + bg_margin * 2};
         if (!is_solid && tex != nullptr) {
             SDL_SetTextureAlphaMod(tex, alpha);
             SDL_RenderCopy(renderer_, tex, nullptr, &full);
@@ -922,26 +1252,55 @@ void VnEngine::render(float elapsed) {
 
     if (!blackout_) {
         const float char_fade_dur = 0.24f * effects_speed_mul(textbox_prefs_.effects_speed);
-        for (const CharSlot &slot : chars_) {
-            if (slot.texture == nullptr) continue;
+        for (std::size_t i = 0; i < chars_.size();) {
+            CharSlot &slot = chars_[i];
+            if (slot.texture == nullptr) {
+                ++i;
+                continue;
+            }
             std::uint8_t alpha = 255;
             if (textbox_prefs_.screen_effects && slot.fade_start >= 0.f) {
                 const float ct = (elapsed - slot.fade_start) / std::max(0.06f, char_fade_dur);
                 if (ct < 1.f) alpha = static_cast<std::uint8_t>(std::max(0.f, ct) * 255.f);
             }
+            if (slot.move_start >= 0.f) {
+                const float mt = (elapsed - slot.move_start) / std::max(0.05f, slot.move_dur);
+                if (mt >= 1.0f) {
+                    slot.x = slot.move_to_x;
+                    slot.y = slot.move_to_y;
+                    slot.move_start = -1.f;
+                    if (slot.leaving) {
+                        SDL_DestroyTexture(slot.texture);
+                        chars_.erase(chars_.begin() + static_cast<std::ptrdiff_t>(i));
+                        continue;
+                    }
+                } else {
+                    const float e = std::max(0.f, mt);
+                    slot.x = slot.move_from_x + static_cast<int>((slot.move_to_x - slot.move_from_x) * e);
+                    slot.y = slot.move_from_y + static_cast<int>((slot.move_to_y - slot.move_from_y) * e);
+                    if (slot.leaving) alpha = static_cast<std::uint8_t>((1.f - e) * 255.f);
+                }
+            }
             SDL_SetTextureAlphaMod(slot.texture, alpha);
-            const int cx = kScreenW / 2 + slot.x * kScreenW / 800;
-            const int dst_y = kScreenH - slot.h + slot.y * kScreenH / 600;
+            const int cx = kScreenW / 2 + slot.x * kScreenW / 800 + cam_dx / 2;
+            const int dst_y = kScreenH - slot.h + slot.y * kScreenH / 600 + cam_dy / 2;
             SDL_Rect dst{cx - slot.w / 2, dst_y, slot.w, slot.h};
             SDL_RenderCopy(renderer_, slot.texture, nullptr, &dst);
+            ++i;
         }
+    }
+
+    // Subtle @Tone atmosphere veil
+    if (tone_type_ == "monochrome") {
+        fill(renderer_, 0, 0, kScreenW, kScreenH, 40, 44, 52, 86);
+    } else if (tone_type_ == "negative" || tone_type_ == "mono_negative") {
+        fill(renderer_, 0, 0, kScreenW, kScreenH, 22, 18, 56, 108);
     }
 
     if (flash_active_) {
         const float ft = (elapsed - flash_start_) / std::max(0.05f, flash_dur_);
-        if (ft >= 1.0f) {
-            flash_active_ = false;
-        } else {
+        if (ft >= 1.0f) flash_active_ = false;
+        else {
             const std::uint8_t fa = static_cast<std::uint8_t>((1.0f - std::max(0.f, ft)) * 220.f);
             fill(renderer_, 0, 0, kScreenW, kScreenH, flash_color_.r, flash_color_.g, flash_color_.b, fa);
         }
@@ -957,9 +1316,18 @@ void VnEngine::render(float elapsed) {
         return;
     }
 
+    // Fast-forward Skip Mode stepping
+    if (skip_mode_ && waiting_ && !choosing_ && !backlog_open_) {
+        if (elapsed - last_skip_step_ >= 0.06f) {
+            last_skip_step_ = elapsed;
+            waiting_ = false;
+            run_until_pause();
+        }
+    }
+
     if (ui_hidden_) return;
 
-    // Compute typewriter visible character count & Auto Mode progression.
+    // Typewriter reveal & Auto Mode progression
     std::size_t vis_chars = line_.size();
     const float cps = text_speed_cps(textbox_prefs_.text_speed);
     if (waiting_ && !line_fully_shown_ && cps > 0.f) {
@@ -969,7 +1337,6 @@ void VnEngine::render(float elapsed) {
         if (calc >= line_.size()) {
             line_fully_shown_ = true;
             line_done_elapsed_ = elapsed;
-            vis_chars = line_.size();
         } else {
             vis_chars = calc;
         }
@@ -986,109 +1353,142 @@ void VnEngine::render(float elapsed) {
         }
     }
 
-    // Soft customizable late-2000s anime VN / lolita lace dialogue window
     const UiTheme &theme = (active_theme_ != nullptr) ? *active_theme_
                                                       : get_theme(light_theme_ ? ThemeId::SoraSky8Bit
                                                                                : ThemeId::NightRabbit);
     draw_styled_textbox(renderer_, theme, textbox_prefs_, speaker_, line_, elapsed, waiting_ && line_fully_shown_,
                         ended_, vis_chars);
+    render_quick_bar(theme);
 
-    // Delicate top-right translucent pill: scenario + AUTO + Log hint
+    // Top-right translucent status pill (scenario + Auto/Skip + Log)
     SoftText &st = soft_text();
     const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
     const Rgba pill_bg = pal.dark_bg ? Rgba{18, 20, 44, 188} : Rgba{252, 253, 255, 206};
     const Rgba pill_out = pal.dark_bg ? Rgba{170, 168, 224, 145} : Rgba{120, 158, 224, 180};
     const Rgba muted_c = pal.dark_bg ? Rgba{188, 186, 220, 255} : Rgba{94, 110, 148, 255};
     const bool show_auto = (auto_mode_ && auto_delay > 0.f);
-    const int pw = show_auto ? 162 : 124;
+    const int pw = (show_auto || skip_mode_) ? 166 : 124;
     ui_fill_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_bg);
     ui_stroke_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_out);
     st.draw(kScreenW - pw, 9, current_scenario_, muted_c, 10, FontKind::Body);
-    if (show_auto) st.draw(kScreenW - 86, 9, "Auto", pal.accent, 10, FontKind::Body);
+    if (skip_mode_) st.draw(kScreenW - 88, 9, "Skip", pal.accent, 10, FontKind::Body);
+    else if (show_auto) st.draw(kScreenW - 88, 9, "Auto", pal.accent, 10, FontKind::Body);
     st.draw(kScreenW - 50, 9, "Log", pal.accent, 10, FontKind::Body);
+
+    // Soft floating toast notification (Q.Save / Q.Load / Rollback / Skip stop)
+    if (!toast_msg_.empty() && elapsed < toast_until_) {
+        const int tw = std::max(108, st.measure_width(toast_msg_, 10, FontKind::Body) + 26);
+        ui_fill_round_rect(renderer_, 14, 8, tw, 20, 10, {36, 136, 102, 228});
+        st.draw_center(14 + tw / 2, 11, toast_msg_, {255, 255, 255, 255}, 10, FontKind::Body);
+    }
 }
 
-void VnEngine::save_global_flags() const {
+void VnEngine::save_global_data() const {
     std::ofstream out(data_dir_ + "/global.dat", std::ios::trunc);
     if (!out) return;
-    for (int id : global_flags_) out << id << '\n';
+    out << "PLAY " << play_seconds_ << '\n';
+    for (int id : global_flags_) out << "G " << id << '\n';
+    for (const std::string &cg : seen_cgs_) out << "CG " << cg << '\n';
+    for (const std::string &sc : visited_scenarios_) out << "SC " << sc << '\n';
 }
 
-void VnEngine::load_global_flags() {
+void VnEngine::load_global_data() {
     global_flags_.clear();
+    seen_cgs_.clear();
+    visited_scenarios_.clear();
     std::ifstream in(data_dir_ + "/global.dat");
-    int id = 0;
-    while (in >> id) global_flags_.insert(id);
-}
-
-namespace {
-std::string now_timestamp() {
-    const std::time_t t = std::time(nullptr);
-    std::tm *lt = std::localtime(&t);
-    if (lt == nullptr) return "";
-    char buf[64];
-    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d", lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday,
-                  lt->tm_hour, lt->tm_min);
-    return buf;
-}
-
-std::string sanitize_single_line(std::string s, std::size_t max_len) {
-    for (char &c : s) {
-        if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+    if (!in) return;
+    std::string tag, val;
+    while (in >> tag >> val) {
+        if (tag == "PLAY") play_seconds_ = static_cast<std::uint64_t>(std::strtoull(val.c_str(), nullptr, 10));
+        else if (tag == "G") global_flags_.insert(std::atoi(val.c_str()));
+        else if (tag == "CG") seen_cgs_.insert(lower_str(val));
+        else if (tag == "SC") visited_scenarios_.insert(lower_str(val));
     }
-    if (s.size() > max_len) s = s.substr(0, max_len - 2) + "..";
-    return s;
 }
 
-std::string slot_path(const std::string &data_dir, int slot) {
-    return data_dir + "/save_" + std::to_string(slot) + ".dat";
+void VnEngine::save_read_hashes() const {
+    std::ofstream out(data_dir_ + "/read.dat", std::ios::trunc);
+    if (!out) return;
+    for (std::uint64_t h : read_hashes_) out << h << '\n';
 }
 
-bool write_save_file(const std::string &path, const std::string &scenario, std::size_t pc, const std::string &speaker,
-                     const std::string &line, const std::set<int> &flags) {
+void VnEngine::load_read_hashes() {
+    read_hashes_.clear();
+    std::ifstream in(data_dir_ + "/read.dat");
+    std::uint64_t h = 0;
+    while (in >> h) read_hashes_.insert(h);
+}
+
+bool VnEngine::write_state_file(const std::string &path) const {
     std::ofstream out(path, std::ios::trunc);
     if (!out) return false;
-    out << scenario << '\n' << pc << '\n';
+    out << current_scenario_ << '\n' << pc_ << '\n';
     out << "T " << now_timestamp() << '\n';
-    if (!speaker.empty()) out << "N " << sanitize_single_line(speaker, 32) << '\n';
-    if (!line.empty()) out << "L " << sanitize_single_line(line, 64) << '\n';
-    for (int id : flags) out << "F " << id << '\n';
+    if (!speaker_.empty()) out << "N " << sanitize_single_line(speaker_, 32) << '\n';
+    if (!line_.empty()) out << "L " << sanitize_single_line(line_, 64) << '\n';
+    if (!bg_name_.empty()) out << "B " << bg_name_ << '\n';
+    out << "S " << play_seconds_ << '\n';
+    for (int id : flags_) out << "F " << id << '\n';
     return static_cast<bool>(out);
 }
 
-bool read_save_file(const std::string &path, SaveState &out) {
-    std::ifstream in(path);
-    if (!in) return false;
-    out = SaveState{};
-    if (!std::getline(in, out.scenario)) return false;
-    while (!out.scenario.empty() && (out.scenario.back() == '\r' || out.scenario.back() == '\n')) out.scenario.pop_back();
-    if (out.scenario.empty()) return false;
-    std::string pc_line;
-    if (!std::getline(in, pc_line)) return false;
-    out.pc = static_cast<std::size_t>(std::strtoull(pc_line.c_str(), nullptr, 10));
-    for (std::string line; std::getline(in, line);) {
-        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-        if (line.rfind("T ", 0) == 0) out.timestamp = line.substr(2);
-        else if (line.rfind("N ", 0) == 0) out.speaker = line.substr(2);
-        else if (line.rfind("L ", 0) == 0) out.snippet = line.substr(2);
-        else if (line.rfind("F ", 0) == 0) out.flags.push_back(std::atoi(line.c_str() + 2));
+bool VnEngine::load_state_file(const std::string &path) {
+    SaveState saved;
+    if (!read_save_file(path, saved)) return false;
+    flags_.clear();
+    for (int fid : saved.flags) flags_.insert(fid);
+    if (!load_scenario(saved.scenario, 0)) return false;
+    while (pc_ < saved.pc && pc_ < ops_.size()) {
+        const Instruction &ins = ops_[pc_++];
+        if (ins.opcode == OP_CG && !ins.args.empty()) set_bg(str(ins.args[0]), false);
+        else if (ins.opcode == OP_CHAR && ins.args.size() >= 4)
+            set_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()), std::atoi(str(ins.args[2]).c_str()),
+                     std::atoi(str(ins.args[3]).c_str()), false);
+        else if (ins.opcode == OP_CLEAR_CHAR) clear_chars(ins.args.empty() ? "" : str(ins.args[0]));
+        else if (ins.opcode == OP_BGM && !ins.args.empty()) play_bgm(str(ins.args[0]), 0);
+        else if (ins.opcode == OP_STOP_BGM) stop_bgm(0);
+        else if (ins.opcode == OP_ENV_SE && !ins.args.empty()) play_env_se(str(ins.args[0]));
+        else if (ins.opcode == OP_STOP_ENV_SE) stop_env_se();
+        else if (ins.opcode == OP_TONE && !ins.args.empty()) set_tone(str(ins.args[0]));
+        else if (ins.opcode == OP_BLACKOUT) blackout_ = true;
+        else if (ins.opcode == OP_ON_FLAG && !ins.args.empty()) flags_.insert(std::atoi(str(ins.args[0]).c_str()));
+        else if (ins.opcode == OP_ON_GLOBAL_FLAG && !ins.args.empty())
+            global_flags_.insert(std::atoi(str(ins.args[0]).c_str()));
     }
+    waiting_ = false;
+    run_until_pause();
     return true;
 }
-}  // namespace
 
 void VnEngine::save_progress() const {
     if (current_scenario_.empty()) return;
-    write_save_file(data_dir_ + "/save.dat", current_scenario_, pc_, speaker_, line_, flags_);
+    write_state_file(data_dir_ + "/save.dat");
 }
 
 bool VnEngine::load_progress(SaveState &out) const {
     return read_save_file(data_dir_ + "/save.dat", out);
 }
 
+bool VnEngine::quick_save() {
+    if (current_scenario_.empty()) return false;
+    const bool ok = write_state_file(data_dir_ + "/quicksave.dat");
+    show_toast(ok ? "Quick Saved!" : "Quick Save failed");
+    return ok;
+}
+
+bool VnEngine::quick_load() {
+    stop_audio();
+    const bool ok = load_state_file(data_dir_ + "/quicksave.dat");
+    show_toast(ok ? "Quick Loaded!" : "No Quick Save yet");
+    return ok;
+}
+
 bool VnEngine::save_slot(int slot) const {
     if (slot < 1 || slot > kSaveSlotCount || current_scenario_.empty()) return false;
-    return write_save_file(slot_path(data_dir_, slot), current_scenario_, pc_, speaker_, line_, flags_);
+    save_global_data();
+    save_read_hashes();
+    return write_state_file(slot_path(data_dir_, slot));
 }
 
 bool VnEngine::read_slot_meta(int slot, SaveState &out) const {
@@ -1110,28 +1510,8 @@ bool VnEngine::has_any_slot() const {
 }
 
 bool VnEngine::load_slot(int slot) {
-    SaveState saved;
-    if (!read_slot_meta(slot, saved)) return false;
-    flags_.clear();
-    for (int fid : saved.flags) flags_.insert(fid);
-    if (!load_scenario(saved.scenario, 0)) return false;
-    while (pc_ < saved.pc && pc_ < ops_.size()) {
-        const Instruction &ins = ops_[pc_++];
-        if (ins.opcode == OP_CG && !ins.args.empty()) set_bg(str(ins.args[0]), false);
-        else if (ins.opcode == OP_CHAR && ins.args.size() >= 4)
-            set_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()), std::atoi(str(ins.args[2]).c_str()),
-                     std::atoi(str(ins.args[3]).c_str()), false);
-        else if (ins.opcode == OP_CLEAR_CHAR) clear_chars(ins.args.empty() ? "" : str(ins.args[0]));
-        else if (ins.opcode == OP_BGM && !ins.args.empty()) play_bgm(str(ins.args[0]), 0);
-        else if (ins.opcode == OP_STOP_BGM) stop_bgm(0);
-        else if (ins.opcode == OP_BLACKOUT) blackout_ = true;
-        else if (ins.opcode == OP_ON_FLAG && !ins.args.empty()) flags_.insert(std::atoi(str(ins.args[0]).c_str()));
-        else if (ins.opcode == OP_ON_GLOBAL_FLAG && !ins.args.empty())
-            global_flags_.insert(std::atoi(str(ins.args[0]).c_str()));
-    }
-    waiting_ = false;
-    run_until_pause();
-    return true;
+    if (slot < 1 || slot > kSaveSlotCount) return false;
+    return load_state_file(slot_path(data_dir_, slot));
 }
 
 }  // namespace lr

@@ -109,4 +109,24 @@
     - Botón **`Load Game`** añadido en la pantalla de inicio y aviso visual (`Saved to Slot N!` / `Deleted Slot N`) en la cuadrícula 2×3.
     - Borrado de slot con **`Cuadrado`** (`S` en PC).
   - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), binario Linux `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/bin/LuminousRabbit` (0 warnings) y capturas `v8_01_home.png`, `v8_02_pause.png` y `v8_03_save_grid.png`.
+- **Suite de 13 funciones modernas de VN (`v0.9.0`, 2026-12-21)**:
+  - `tools/kag_compile.py`: añadidos `OP_ENV_SE` (`103`), `OP_STOP_ENV_SE` (`110`), `OP_MOVE` (`105`), `OP_LEAVE` (`18`), `OP_CAMERA` (`69`) y `OP_TONE` (`38`); recompilados los 306 escenarios `.lrvn` (`96,659` instrucciones).
+  - `tools/build_psp_data.py`: bandera opcional `--include-voices` para extraer y convertir `voice.xp3` (`~908 MB`) a `data/voice/<id>.ogg`.
+  - `tools/convert_movies.py`: nuevo extractor/conversor con `ffmpeg` (`parts.xp3` → `data/movies/<name>/{frames/%05d.jpg, audio.ogg, meta.txt}`). Verificado con `sphere.mpg` (`75` frames @ `15 fps`).
+  - `src/theme.hpp` / `src/theme.cpp`: persistencia en `data/ui.cfg` para `skip_read_only`, `vol_master`, `vol_bgm`, `vol_sfx` y `vol_voice`.
+  - `src/vn_engine.hpp` / `src/vn_engine.cpp` + `src/main.cpp`:
+    1. **Mezclador de volumen independiente**: `Master`, `BGM`, `SFX` y `Voice` (`0–100%`) en `Settings → VN & Text Box Options`.
+    2. **Skip Mode**: avance rápido (`Derecha` en juego o `Pause → Skip Mode`) con opción **`Skip Read Only`** que se detiene en elecciones y líneas no leídas (`data/read.dat`).
+    3. **Quick Save / Quick Load**: `SELECT` en juego (`Q.Save`) y botones en `Pause` (`data/quicksave.dat`).
+    4. **Rollback**: retrocede hasta 32 pasos restaurando fondo, sprites, BGM, ambiente, tono y banderas (`Izquierda` en juego).
+    5. **Backlog interactivo**: filas seleccionables (`Arriba`/`Abajo`) donde `Confirm` salta al snapshot o repite la voz de esa línea.
+    6. **Tiempo jugado + `%` leído**: visible en `Pause`, `Stats` y cada slot de guardado (`data/global.dat` + `data/read.dat`).
+    7. **Soporte de voces (`voice.xp3`)**: reproducción automática por línea (`ch1`) + repetición con `Arriba` en juego.
+    8. **Ambiente en bucle (`@PlayEnvSe`/`@StopEnvSe`) y efectos (`@Move`, `@Leave`, `@MoveCamera`, `@Tone`)**.
+    9. **Reproductor de videos (`Screen::MoviePlayer`)**: reproducción MJPEG + OGG sincronizada lanzable desde **`Museum → History`**.
+    10. **Miniaturas en los 36 slots de guardado** (con caché ligera de texturas) + tiempo jugado en cada slot.
+    11. **Galería desbloqueable (`All CG / Unlocked` con `Triángulo` + contador) y Diagrama de Rutas (`Flowchart`)** saltable (`Common → Sora/Nao/Akira/Kazuha/Motoka → Epilogue`), accesible desde `Pause`, `Museum` (`START`) y `Scripts`.
+    12. **Barra de acciones rápidas** discreta bajo el cuadro de diálogo (`QS  QL  Back  Auto  Skip  Log  Voice  Pause`).
+    13. **`Settings` desde el Menú de Pausa** regresando a `Pause` al salir.
+  - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), binario Linux `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/bin/LuminousRabbit` (0 warnings), `PPSSPPHeadless` limpio y 8 capturas (`v9_01`–`v9_08`) revisadas.
 - Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario, corregir cualquier bug que encuentre al jugar y preparar el release.

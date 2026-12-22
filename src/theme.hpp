@@ -101,6 +101,13 @@ struct TextBoxPrefs {
     int auto_speed{0};         // 0 (off), 1 (slow) .. 4 (fast)
     DisplayFontId display_font{DisplayFontId::OpenSans};
     bool color_text{true};     // subtle per-character dialogue tinting
+    bool skip_read_only{true}; // Skip mode stops at unread lines
+
+    // Independent volume mixer (0..100%)
+    int vol_master{90};
+    int vol_bgm{80};
+    int vol_sfx{85};
+    int vol_voice{95};
 };
 
 struct TextBoxPalette {

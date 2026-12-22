@@ -393,6 +393,11 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "auto_speed=" << box.auto_speed << '\n';
     out << "display_font=" << static_cast<int>(box.display_font) << '\n';
     out << "color_text=" << (box.color_text ? 1 : 0) << '\n';
+    out << "skip_read_only=" << (box.skip_read_only ? 1 : 0) << '\n';
+    out << "vol_master=" << box.vol_master << '\n';
+    out << "vol_bgm=" << box.vol_bgm << '\n';
+    out << "vol_sfx=" << box.vol_sfx << '\n';
+    out << "vol_voice=" << box.vol_voice << '\n';
     out << "ctrl_confirm=" << static_cast<int>(ctrl.confirm) << '\n';
     out << "ctrl_cancel=" << static_cast<int>(ctrl.cancel) << '\n';
     out << "ctrl_hide_ui=" << static_cast<int>(ctrl.hide_ui) << '\n';
@@ -441,6 +446,16 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
             if (v >= 0 && v < static_cast<int>(DisplayFontId::Count)) box.display_font = static_cast<DisplayFontId>(v);
         } else if (line.rfind("color_text=", 0) == 0) {
             box.color_text = (std::atoi(line.c_str() + 11) != 0);
+        } else if (line.rfind("skip_read_only=", 0) == 0) {
+            box.skip_read_only = (std::atoi(line.c_str() + 15) != 0);
+        } else if (line.rfind("vol_master=", 0) == 0) {
+            box.vol_master = std::max(0, std::min(100, std::atoi(line.c_str() + 11)));
+        } else if (line.rfind("vol_bgm=", 0) == 0) {
+            box.vol_bgm = std::max(0, std::min(100, std::atoi(line.c_str() + 8)));
+        } else if (line.rfind("vol_sfx=", 0) == 0) {
+            box.vol_sfx = std::max(0, std::min(100, std::atoi(line.c_str() + 8)));
+        } else if (line.rfind("vol_voice=", 0) == 0) {
+            box.vol_voice = std::max(0, std::min(100, std::atoi(line.c_str() + 10)));
         } else if (line.rfind("ctrl_confirm=", 0) == 0) {
             ctrl.confirm = parse_bind(line.c_str() + 13, PspBindId::Cross);
         } else if (line.rfind("ctrl_cancel=", 0) == 0) {

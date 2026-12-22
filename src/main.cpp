@@ -9,6 +9,8 @@
 #include "vn_engine.hpp"
 
 #include <SDL2/SDL.h>
+#include <SDL2/SDL_image.h>
+#include <SDL2/SDL_mixer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +18,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -29,7 +32,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.8.1";
+constexpr const char *kVersion = "0.9.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -39,12 +42,104 @@ enum class Screen {
     Playing,
     PauseMenu,
     SaveLoad,
+    Flowchart,
+    MoviePlayer,
     Museum,
     Room,
     PlayNotice,
     Settings,
     TextBoxSettings,
     ControlsSettings
+};
+
+struct FlowNode {
+    const char *scenario;
+    const char *label;
+    int col;  // 0 = Common, 1 = Routes, 2 = Epilogue
+    int row;
+    int accent_slot;
+};
+
+static const FlowNode kFlowNodes[] = {
+    {"00_z000", "Prologue", 0, 0, 0},
+    {"00_z005", "First Day", 0, 1, 0},
+    {"00_z008", "Town Walk", 0, 2, 0},
+    {"00_z012", "Festival Prep", 0, 3, 0},
+    {"00_z014", "Branch Point", 0, 4, 2},
+    {"00_a001", "Sora Route", 1, 0, 1},
+    {"00_b001", "Nao Route", 1, 1, 0},
+    {"00_c001", "Akira Route", 1, 2, 4},
+    {"00_d001", "Kazuha Route", 1, 3, 5},
+    {"00_e001", "Motoka Route", 1, 4, 3},
+    {"00_g000", "Epilogue", 2, 2, 2},
+};
+constexpr int kFlowNodeCount = static_cast<int>(sizeof(kFlowNodes) / sizeof(kFlowNodes[0]));
+
+struct MovieInfo {
+    std::string id;     // folder name (e.g. "sphere", "yosuga")
+    std::string title;  // display title
+    std::string dir;
+    int fps{15};
+    int frames{0};
+};
+
+std::vector<MovieInfo> scan_movies(const std::string &data_dir) {
+    static const struct { const char *id; const char *title; } kKnown[] = {
+        {"sphere", "Sphere Logo"},
+        {"yosuga", "Opening Movie"},
+    };
+    std::vector<MovieInfo> out;
+    for (const auto &k : kKnown) {
+        const std::string dir = data_dir + "/movies/" + k.id;
+        std::ifstream meta(dir + "/meta.txt");
+        if (!meta) continue;
+        MovieInfo info;
+        info.id = k.id;
+        info.title = k.title;
+        info.dir = dir;
+        for (std::string line; std::getline(meta, line);) {
+            if (line.rfind("fps=", 0) == 0) info.fps = std::max(1, std::atoi(line.c_str() + 4));
+            else if (line.rfind("frames=", 0) == 0) info.frames = std::max(0, std::atoi(line.c_str() + 7));
+        }
+        if (info.frames > 0) out.push_back(std::move(info));
+    }
+    return out;
+}
+
+class ThumbCache {
+public:
+    explicit ThumbCache(SDL_Renderer *r) : renderer_(r) {}
+    ~ThumbCache() { clear(); }
+
+    void clear() {
+        for (auto &kv : cache_) {
+            if (kv.second != nullptr) SDL_DestroyTexture(kv.second);
+        }
+        cache_.clear();
+    }
+
+    SDL_Texture *get(const std::string &data_dir, const std::string &bg_name) {
+        if (bg_name.empty() || bg_name == "black" || bg_name == "white" || bg_name.find(',') != std::string::npos) {
+            return nullptr;
+        }
+        auto it = cache_.find(bg_name);
+        if (it != cache_.end()) return it->second;
+        if (cache_.size() >= 12u) clear();
+        const std::string path = data_dir + "/bg/" + bg_name + ".png";
+        SDL_Surface *surf = IMG_Load(path.c_str());
+        if (surf == nullptr) {
+            cache_[bg_name] = nullptr;
+            return nullptr;
+        }
+        SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer_, surf);
+        SDL_FreeSurface(surf);
+        cache_[bg_name] = tex;
+        return tex;
+    }
+
+private:
+    SDL_Renderer *renderer_{};
+    std::map<std::string, SDL_Texture *> cache_;
 };
 
 struct RoomInfo {
@@ -362,7 +457,8 @@ void draw_footer(SDL_Renderer *r, const char *text, const char *ver = nullptr) {
 
 void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items,
                        int &sel, int &scroll, const char *mode_label, const char *empty_line1,
-                       const char *empty_line2, Color accent) {
+                       const char *empty_line2, Color accent, const lr::VnEngine *vn_for_seen = nullptr,
+                       bool show_seen_mark = false) {
     const auto &t = *g_theme;
     lr::SoftText &st = lr::soft_text();
     lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
@@ -387,8 +483,12 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
         if (idx >= static_cast<int>(items.size())) break;
         const bool is_sel = (idx == sel);
         const int ry = 87 + row * 20;
+        const auto &entry = items[static_cast<std::size_t>(idx)];
         if (is_sel) lr::ui_fill_round_rect(r, 28, ry - 1, 148, 17, 7, t.list_sel_bg);
-        st.draw(36, ry + 1, truncate_str(items[static_cast<std::size_t>(idx)].name, 18),
+        if (show_seen_mark && vn_for_seen != nullptr && vn_for_seen->is_cg_seen(entry.name)) {
+            lr::ui_fill_circle(r, 32, ry + 7, 2, t.mint);
+        }
+        st.draw(show_seen_mark ? 39 : 36, ry + 1, truncate_str(entry.name, 17),
                 is_sel ? t.text : t.muted, 10, lr::FontKind::Body);
     }
     draw_scrollbar(r, 180, 88, kRows * 20 - 4, static_cast<int>(items.size()), scroll, kRows);
@@ -429,34 +529,48 @@ void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEn
     lr::SoftText &st = lr::soft_text();
     lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
 
-    st.draw(36, 66, "Memory Stick (local converted data)", t.accent, 11, lr::FontKind::Title);
-    auto row = [&](int y, const char *lbl, const char *val, Color vc) {
-        lr::ui_draw_diamond(r, 40, y + 7, 2, t.lavender);
-        st.draw(50, y, lbl, t.muted, 11, lr::FontKind::Body);
-        st.draw(208, y, val, vc, 11, lr::FontKind::Body);
+    st.draw(36, 65, "Play Progress", t.accent, 11, lr::FontKind::Title);
+    st.draw(248, 65, "Local Converted Data", t.lavender, 11, lr::FontKind::Title);
+    lr::ui_draw_lace_divider(r, 34, 83, 412, t.divider, t.pearl);
+
+    auto stat_pair = [&](int x, int y, const char *lbl, const char *val, Color vc) {
+        lr::ui_draw_diamond(r, x, y + 6, 2, accent);
+        st.draw(x + 9, y, lbl, t.muted, 10, lr::FontKind::Body);
+        st.draw(x + 92, y, val, vc, 10, lr::FontKind::Body);
     };
     char buf[64];
-    std::snprintf(buf, sizeof buf, "%zu scenarios", museum.script_count());
-    row(86, "Scripts (.lrvn)", buf, t.text);
-    std::snprintf(buf, sizeof buf, "%zu images", museum.bg_images().size());
-    row(104, "BG / CG (.png)", buf, t.text);
-    std::snprintf(buf, sizeof buf, "%zu sprites", museum.char_images().size());
-    row(122, "Characters (.png)", buf, t.text);
-    std::snprintf(buf, sizeof buf, "%zu BGM  ·  %zu SE", museum.bgm_count(), museum.se_count());
-    row(140, "Audio (.ogg)", buf, t.text);
-    std::snprintf(buf, sizeof buf, "%zu scans", museum.collection().size());
-    row(158, "Collection", buf, t.text);
+
+    // Left column: Play Progress
+    stat_pair(36, 92, "Playtime", lr::format_playtime(vn.play_seconds()).c_str(), t.mint);
+    std::snprintf(buf, sizeof buf, "%.1f%%  (%zu)", vn.read_percent(), vn.read_count());
+    stat_pair(36, 112, "Lines Read", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu / %zu", vn.seen_cg_count(), museum.bg_images().size());
+    stat_pair(36, 132, "Seen CGs", buf, t.gold);
+    std::snprintf(buf, sizeof buf, "%zu / %zu", vn.visited_scenario_count(), museum.script_count());
+    stat_pair(36, 152, "Scenes", buf, t.accent);
 
     lr::SaveState saved;
     if (vn.load_progress(saved)) {
-        std::snprintf(buf, sizeof buf, "%s (op %zu)", truncate_str(saved.scenario, 16).c_str(), saved.pc);
-        row(176, "Save file", buf, t.mint);
+        std::snprintf(buf, sizeof buf, "%s", truncate_str(saved.scenario, 16).c_str());
+        stat_pair(36, 172, "Auto Save", buf, t.mint);
     } else {
-        row(176, "Save file", "none yet", t.muted);
+        stat_pair(36, 172, "Auto Save", "none yet", t.muted);
     }
 
-    lr::ui_draw_lace_divider(r, 34, 198, 412, t.divider, t.pearl);
-    st.draw_center(kScreenW / 2, 206, "PC source: ~1.8 GB across 7 .xp3 archives  (voice 908M · parts 315M · char 130M · event 73M)",
+    // Right column: Local Data
+    std::snprintf(buf, sizeof buf, "%zu scenarios", museum.script_count());
+    stat_pair(248, 92, "Scripts", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu PNGs", museum.bg_images().size());
+    stat_pair(248, 112, "BG / CG", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu PNGs", museum.char_images().size());
+    stat_pair(248, 132, "Characters", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu BGM · %zu SE", museum.bgm_count(), museum.se_count());
+    stat_pair(248, 152, "Audio", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu scans", museum.collection().size());
+    stat_pair(248, 172, "Collection", buf, t.text);
+
+    lr::ui_draw_lace_divider(r, 34, 196, 412, t.divider, t.pearl);
+    st.draw_center(kScreenW / 2, 205, "PC source: ~1.8 GB across 7 .xp3 archives  (voice 908M · parts 315M · char 130M · event 73M)",
                    t.muted, 9, lr::FontKind::Body);
 }
 
@@ -514,6 +628,8 @@ int main(int, char **) {
     vn.set_textbox_prefs(box_prefs);
     lr::Museum museum(renderer, data_dir, collection_dir);
     lr::MusicPlayerState music_state;
+    ThumbCache thumb_cache(renderer);
+    std::vector<MovieInfo> movies = scan_movies(data_dir);
 
     SDL_Texture *logo = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, kLogoW, kLogoH);
     if (logo != nullptr) {
@@ -540,9 +656,49 @@ int main(int, char **) {
     int slot_sel = 0;
     int slot_page = 0;
     bool save_mode = false;
+    bool gallery_seen_only = false;
+    int flow_sel = 0;
+    int movie_sel = 0;
+    int active_movie_idx = -1;
+    std::uint32_t movie_start_ms = 0;
+    int movie_last_frame = -1;
+    SDL_Texture *movie_tex = nullptr;
+    Mix_Music *movie_audio = nullptr;
     Screen save_return_screen = Screen::Main;
+    Screen settings_return_screen = Screen::Main;
+    Screen flow_return_screen = Screen::Museum;
     std::string save_toast;
     float save_toast_until = 0.f;
+
+    auto stop_movie = [&]() {
+        if (movie_audio != nullptr) {
+            Mix_HaltMusic();
+            Mix_FreeMusic(movie_audio);
+            movie_audio = nullptr;
+        }
+        if (movie_tex != nullptr) {
+            SDL_DestroyTexture(movie_tex);
+            movie_tex = nullptr;
+        }
+        active_movie_idx = -1;
+        movie_last_frame = -1;
+    };
+    auto start_movie = [&](int idx) {
+        if (idx < 0 || idx >= static_cast<int>(movies.size())) return false;
+        vn.stop_audio();
+        stop_movie();
+        active_movie_idx = idx;
+        movie_start_ms = SDL_GetTicks();
+        movie_last_frame = -1;
+        const std::string audio_path = movies[static_cast<std::size_t>(idx)].dir + "/audio.ogg";
+        movie_audio = Mix_LoadMUS(audio_path.c_str());
+        if (movie_audio != nullptr) {
+            vn.apply_volumes();
+            Mix_PlayMusic(movie_audio, 0);
+        }
+        screen = Screen::MoviePlayer;
+        return true;
+    };
 
     std::uint32_t prev_buttons = 0;
     const std::uint32_t start_ticks = SDL_GetTicks();
@@ -611,6 +767,7 @@ int main(int, char **) {
                     museum.refresh();
                     screen = Screen::Museum;
                 } else if (main_sel == 3) {
+                    settings_return_screen = Screen::Main;
                     screen = Screen::Settings;
                 } else {
                     g_running = false;
@@ -620,9 +777,10 @@ int main(int, char **) {
             vn.set_theme(g_theme);
             vn.set_textbox_prefs(box_prefs);
             if (vn.backlog_open()) {
-                if (pressed & kBtnUp) vn.scroll_backlog(1);
-                if (pressed & kBtnDown) vn.scroll_backlog(-1);
-                if (pressed & (act_log | act_back | act_ok)) vn.toggle_backlog();
+                if (pressed & kBtnUp) vn.scroll_backlog(-1);
+                if (pressed & kBtnDown) vn.scroll_backlog(1);
+                if (pressed & act_ok) vn.backlog_confirm();
+                if (pressed & (act_log | act_back)) vn.toggle_backlog();
             } else if (vn.choosing()) {
                 if (pressed & kBtnUp) vn.move_choice(-1);
                 if (pressed & kBtnDown) vn.move_choice(1);
@@ -633,7 +791,12 @@ int main(int, char **) {
                     screen = Screen::PauseMenu;
                 }
             } else {
+                const std::uint32_t bound_used = act_ok | act_back | act_hide | act_log | act_auto | act_prev_scene | act_next_scene;
                 if (pressed & act_ok) vn.advance();
+                if (pressed & kBtnLeft) vn.rollback();
+                if (pressed & kBtnRight) vn.toggle_skip_mode();
+                if (pressed & kBtnUp) vn.replay_voice();
+                if ((pressed & kBtnSelect) && !(bound_used & kBtnSelect)) vn.quick_save();
                 if (pressed & act_hide) vn.toggle_ui();
                 if (pressed & act_log) vn.toggle_backlog();
                 if (pressed & act_auto) vn.toggle_auto_mode();
@@ -645,33 +808,80 @@ int main(int, char **) {
                 }
             }
         } else if (screen == Screen::PauseMenu) {
-            constexpr int kPauseRows = 5;
-            if (pressed & kBtnUp) pause_sel = (pause_sel + kPauseRows - 1) % kPauseRows;
-            if (pressed & kBtnDown) pause_sel = (pause_sel + 1) % kPauseRows;
+            const int pcol = pause_sel % 2;
+            const int prow = pause_sel / 2;
+            if (pressed & (kBtnLeft | kBtnRight)) pause_sel = prow * 2 + (pcol ^ 1);
+            if (pressed & kBtnUp) pause_sel = ((prow + 4) % 5) * 2 + pcol;
+            if (pressed & kBtnDown) pause_sel = ((prow + 1) % 5) * 2 + pcol;
             if (pressed & act_back) screen = Screen::Playing;
             if (pressed & act_ok) {
                 if (pause_sel == 0) {
                     screen = Screen::Playing;
                 } else if (pause_sel == 1) {
+                    vn.quick_save();
+                    screen = Screen::Playing;
+                } else if (pause_sel == 2) {
                     save_mode = true;
                     save_return_screen = Screen::PauseMenu;
                     slot_sel = 0;
                     save_toast.clear();
+                    thumb_cache.clear();
                     screen = Screen::SaveLoad;
-                } else if (pause_sel == 2) {
+                } else if (pause_sel == 3) {
+                    if (vn.quick_load()) screen = Screen::Playing;
+                } else if (pause_sel == 4) {
                     save_mode = false;
                     save_return_screen = Screen::PauseMenu;
                     slot_sel = 0;
                     save_toast.clear();
+                    thumb_cache.clear();
                     screen = Screen::SaveLoad;
-                } else if (pause_sel == 3) {
+                } else if (pause_sel == 5) {
+                    vn.toggle_skip_mode();
+                    screen = Screen::Playing;
+                } else if (pause_sel == 6) {
                     vn.toggle_backlog();
                     screen = Screen::Playing;
+                } else if (pause_sel == 7) {
+                    flow_return_screen = Screen::PauseMenu;
+                    screen = Screen::Flowchart;
+                } else if (pause_sel == 8) {
+                    settings_return_screen = Screen::PauseMenu;
+                    screen = Screen::Settings;
                 } else {
                     vn.save_progress();
                     vn.stop_audio();
                     screen = Screen::Main;
                 }
+            }
+        } else if (screen == Screen::Flowchart) {
+            if (pressed & act_back) {
+                screen = flow_return_screen;
+            } else if (pressed & (kBtnUp | kBtnDown)) {
+                const int dir = (pressed & kBtnUp) ? -1 : 1;
+                const int col = kFlowNodes[flow_sel].col;
+                if (col == 0) flow_sel = (flow_sel + dir + 5) % 5;
+                else if (col == 1) flow_sel = 5 + ((flow_sel - 5 + dir + 5) % 5);
+            } else if (pressed & kBtnLeft) {
+                const int col = kFlowNodes[flow_sel].col;
+                if (col == 1) flow_sel = flow_sel - 5;
+                else if (col == 2) flow_sel = 7;
+            } else if (pressed & kBtnRight) {
+                const int col = kFlowNodes[flow_sel].col;
+                if (col == 0) flow_sel = flow_sel + 5;
+                else if (col == 1) flow_sel = 10;
+            } else if (pressed & act_ok) {
+                if (vn.has_data()) {
+                    vn.stop_audio();
+                    if (vn.load_scenario(kFlowNodes[flow_sel].scenario, 0)) {
+                        screen = Screen::Playing;
+                    }
+                }
+            }
+        } else if (screen == Screen::MoviePlayer) {
+            if (pressed & (act_back | act_ok | kBtnStart)) {
+                stop_movie();
+                screen = Screen::Room;
             }
         } else if (screen == Screen::SaveLoad) {
             constexpr int kPerPage = 6;
@@ -706,16 +916,24 @@ int main(int, char **) {
                     }
                 }
             }
-            if (pressed & act_back) screen = save_return_screen;
+            if (pressed & act_back) {
+                thumb_cache.clear();
+                screen = save_return_screen;
+            }
         } else if (screen == Screen::Museum) {
             const int col = museum_sel % 2;
             const int row = museum_sel / 2;
             if (pressed & (kBtnLeft | kBtnRight)) museum_sel = row * 2 + (col ^ 1);
             if (pressed & kBtnUp) museum_sel = ((row + 2) % 3) * 2 + col;
             if (pressed & kBtnDown) museum_sel = ((row + 1) % 3) * 2 + col;
+            if (pressed & kBtnStart) {
+                flow_return_screen = Screen::Museum;
+                screen = Screen::Flowchart;
+            }
             if (pressed & act_ok) {
                 museum.fullscreen_ = false;
                 museum.refresh();
+                movies = scan_movies(data_dir);
                 screen = Screen::Room;
             }
             if (pressed & act_back) {
@@ -729,11 +947,21 @@ int main(int, char **) {
                 if (museum_sel != kRoomMusic) vn.stop_audio();
             };
 
+            auto build_gallery_view = [&]() -> std::vector<lr::MuseumEntry> {
+                const auto &src = museum.active_gallery();
+                if (!gallery_seen_only || museum.gallery_chars_) return src;
+                std::vector<lr::MuseumEntry> filtered;
+                for (const auto &e : src) {
+                    if (vn.is_cg_seen(e.name)) filtered.push_back(e);
+                }
+                return filtered;
+            };
+
             if (museum.fullscreen_ && (museum_sel == kRoomGallery || museum_sel == kRoomCollection)) {
-                const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
+                const auto gallery_items = (museum_sel == kRoomGallery) ? build_gallery_view() : museum.collection();
                 int &sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
-                if (!items.empty()) {
-                    const int n = static_cast<int>(items.size());
+                if (!gallery_items.empty()) {
+                    const int n = static_cast<int>(gallery_items.size());
                     if (pressed & (kBtnLeft | kBtnUp)) sel = (sel + n - 1) % n;
                     if (pressed & (kBtnRight | kBtnDown)) sel = (sel + 1) % n;
                 }
@@ -746,6 +974,21 @@ int main(int, char **) {
                     switch_room(-1);
                 } else if (pressed & kBtnR) {
                     switch_room(1);
+                } else if (museum_sel == kRoomHistory) {
+                    if (!movies.empty()) {
+                        if (pressed & kBtnUp) movie_sel = (movie_sel + static_cast<int>(movies.size()) - 1) % static_cast<int>(movies.size());
+                        if (pressed & kBtnDown) movie_sel = (movie_sel + 1) % static_cast<int>(movies.size());
+                        if (pressed & act_ok) start_movie(movie_sel);
+                    }
+                    if (pressed & kBtnLeft) switch_room(-1);
+                    if (pressed & kBtnRight) switch_room(1);
+                } else if (museum_sel == kRoomScripts) {
+                    if (pressed & act_ok) {
+                        flow_return_screen = Screen::Room;
+                        screen = Screen::Flowchart;
+                    }
+                    if (pressed & kBtnLeft) switch_room(-1);
+                    if (pressed & kBtnRight) switch_room(1);
                 } else if (museum_sel == kRoomMusic) {
                     if (pressed & kBtnTriangle) music_state.cycle_filter();
                     const auto items = music_state.filtered_items(museum);
@@ -781,7 +1024,12 @@ int main(int, char **) {
                         museum.gallery_sel = 0;
                         museum.gallery_scroll = 0;
                     }
-                    const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
+                    if (museum_sel == kRoomGallery && (pressed & kBtnTriangle) && !museum.gallery_chars_) {
+                        gallery_seen_only = !gallery_seen_only;
+                        museum.gallery_sel = 0;
+                        museum.gallery_scroll = 0;
+                    }
+                    const auto items = (museum_sel == kRoomGallery) ? build_gallery_view() : museum.collection();
                     int &sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
                     const int n = static_cast<int>(items.size());
                     if (n > 0) {
@@ -826,15 +1074,16 @@ int main(int, char **) {
                     screen = Screen::ControlsSettings;
                 }
             }
-            if (pressed & act_back) screen = Screen::Main;
+            if (pressed & act_back) screen = settings_return_screen;
         } else if (screen == Screen::TextBoxSettings) {
-            constexpr int kBoxRows = 9;
+            constexpr int kBoxRows = 14;
             if (pressed & kBtnUp) box_sel = (box_sel + kBoxRows - 1) % kBoxRows;
             if (pressed & kBtnDown) box_sel = (box_sel + 1) % kBoxRows;
             int delta = 0;
             if (pressed & kBtnLeft) delta = -1;
             else if (pressed & (kBtnRight | act_ok)) delta = 1;
             if (delta != 0) {
+                auto step_vol = [&](int v) { return std::max(0, std::min(100, v + delta * 10)); };
                 switch (box_sel) {
                 case 0: box_prefs.screen_effects = !box_prefs.screen_effects; break;
                 case 1: box_prefs.effects_speed = std::max(1, std::min(5, box_prefs.effects_speed + delta)); break;
@@ -845,6 +1094,11 @@ int main(int, char **) {
                 case 6: box_prefs.color_text = !box_prefs.color_text; break;
                 case 7: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
                 case 8: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
+                case 9: box_prefs.skip_read_only = !box_prefs.skip_read_only; break;
+                case 10: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
+                case 11: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
+                case 12: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
+                case 13: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
                 default: break;
                 }
                 vn.set_textbox_prefs(box_prefs);
@@ -897,29 +1151,89 @@ int main(int, char **) {
             const auto &t = *g_theme;
             lr::SoftText &st = lr::soft_text();
             vn.render(elapsed);
-            lr::ui_fill(renderer, 0, 0, kScreenW, kScreenH, {14, 18, 38, 122});
-            lr::ui_draw_double_card(renderer, 126, 30, 228, 212, 14, t.panel_bg, t.accent, t.panel_inner,
+            lr::ui_fill(renderer, 0, 0, kScreenW, kScreenH, {14, 18, 38, 130});
+            lr::ui_draw_double_card(renderer, 74, 18, 332, 236, 14, t.panel_bg, t.accent, t.panel_inner,
                                     t.panel_shadow);
-            lr::ui_draw_ribbon_bow(renderer, 240, 30, t.accent, t.ribbon_center);
-            st.draw_center(240, 44, "Paused", t.text, 16, lr::FontKind::Title);
-            lr::ui_draw_lace_divider(renderer, 148, 66, 184, t.divider, t.accent);
+            lr::ui_draw_ribbon_bow(renderer, 240, 18, t.accent, t.ribbon_center);
+            st.draw_center(240, 27, "Paused", t.text, 16, lr::FontKind::Title);
 
-            draw_button(renderer, 146, 76, 188, 26, "Resume", pause_sel == 0, t.accent);
-            draw_button(renderer, 146, 107, 188, 26, "Save Game", pause_sel == 1, t.mint);
-            draw_button(renderer, 146, 138, 188, 26, "Load Game", pause_sel == 2, t.lavender);
-            draw_button(renderer, 146, 169, 188, 26, "Backlog (Log)", pause_sel == 3, t.gold);
-            draw_button(renderer, 146, 200, 188, 26, "Title Screen", pause_sel == 4, t.warn);
+            char meta_pill[64];
+            std::snprintf(meta_pill, sizeof meta_pill, "Playtime %s  ·  Read %.1f%%  ·  CG %zu",
+                          lr::format_playtime(vn.play_seconds()).c_str(), vn.read_percent(), vn.seen_cg_count());
+            lr::ui_fill_round_rect(renderer, 122, 48, 236, 18, 9, t.list_sel_bg);
+            st.draw_center(240, 51, meta_pill, t.muted, 9, lr::FontKind::Body);
+            lr::ui_draw_lace_divider(renderer, 92, 72, 296, t.divider, t.accent);
+
+            draw_button(renderer, 88, 80, 146, 26, "Resume", pause_sel == 0, t.accent);
+            draw_button(renderer, 246, 80, 146, 26, "Quick Save", pause_sel == 1, t.mint);
+            draw_button(renderer, 88, 113, 146, 26, "Save Game", pause_sel == 2, t.mint);
+            draw_button(renderer, 246, 113, 146, 26, "Quick Load", pause_sel == 3, t.lavender);
+            draw_button(renderer, 88, 146, 146, 26, "Load Game", pause_sel == 4, t.lavender);
+            draw_button(renderer, 246, 146, 146, 26, vn.skip_mode() ? "Skip: On" : "Skip Mode", pause_sel == 5, t.gold);
+            draw_button(renderer, 88, 179, 146, 26, "Backlog", pause_sel == 6, t.gold);
+            draw_button(renderer, 246, 179, 146, 26, "Flowchart", pause_sel == 7, t.accent);
+            draw_button(renderer, 88, 214, 146, 26, "Settings", pause_sel == 8, t.lavender);
+            draw_button(renderer, 246, 214, 146, 26, "Title Screen", pause_sel == 9, t.warn);
 
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
         }
 
+        if (screen == Screen::MoviePlayer && active_movie_idx >= 0 &&
+            active_movie_idx < static_cast<int>(movies.size())) {
+            const MovieInfo &mv = movies[static_cast<std::size_t>(active_movie_idx)];
+            const std::uint32_t dt_ms = SDL_GetTicks() - movie_start_ms;
+            const int frame_idx = static_cast<int>((dt_ms * static_cast<std::uint32_t>(mv.fps)) / 1000u) + 1;
+            if (frame_idx > mv.frames) {
+                stop_movie();
+                screen = Screen::Room;
+            } else {
+                if (frame_idx != movie_last_frame) {
+                    char fpath[256];
+                    std::snprintf(fpath, sizeof fpath, "%s/frames/%05d.jpg", mv.dir.c_str(), frame_idx);
+                    SDL_Surface *surf = IMG_Load(fpath);
+                    if (surf != nullptr) {
+                        if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
+                        movie_tex = SDL_CreateTextureFromSurface(renderer, surf);
+                        SDL_FreeSurface(surf);
+                    }
+                    movie_last_frame = frame_idx;
+                }
+                SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+                SDL_RenderClear(renderer);
+                if (movie_tex != nullptr) {
+                    SDL_Rect full{0, 0, kScreenW, kScreenH};
+                    SDL_RenderCopy(renderer, movie_tex, nullptr, &full);
+                }
+                if (dt_ms < 2600u) {
+                    lr::ui_fill_round_rect(renderer, kScreenW - 188, kScreenH - 22, 178, 16, 8, {16, 20, 42, 180});
+                    char mlabel[64];
+                    std::snprintf(mlabel, sizeof mlabel, "%s  ·  Back: Exit", mv.title.c_str());
+                    lr::soft_text().draw_center(kScreenW - 99, kScreenH - 20, mlabel, {246, 248, 255, 255}, 9,
+                                                lr::FontKind::Body);
+                }
+                SDL_RenderPresent(renderer);
+                SDL_Delay(16);
+                continue;
+            }
+        }
+
         if (screen == Screen::Room && museum.fullscreen_ &&
             (museum_sel == kRoomGallery || museum_sel == kRoomCollection)) {
-            const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
+            std::vector<lr::MuseumEntry> filtered;
+            const std::vector<lr::MuseumEntry> *items_ptr = &museum.collection();
+            if (museum_sel == kRoomGallery) {
+                const auto &src = museum.active_gallery();
+                if (gallery_seen_only && !museum.gallery_chars_) {
+                    for (const auto &e : src) if (vn.is_cg_seen(e.name)) filtered.push_back(e);
+                    items_ptr = &filtered;
+                } else {
+                    items_ptr = &src;
+                }
+            }
             const int sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
-            render_fullscreen_preview(renderer, museum, items, sel);
+            render_fullscreen_preview(renderer, museum, *items_ptr, sel);
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
@@ -939,7 +1253,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v0.8.1",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v0.9.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -1020,12 +1334,29 @@ int main(int, char **) {
                 if (used) {
                     if (!meta.timestamp.empty()) {
                         const int tw = st.measure_width(meta.timestamp, 9, lr::FontKind::Body);
-                        st.draw(sx + 202 - tw, sy + 7, meta.timestamp, t.muted, 9, lr::FontKind::Body);
+                        st.draw(sx + 203 - tw, sy + 6, meta.timestamp, t.muted, 9, lr::FontKind::Body);
                     }
+                    // Crisp rounded thumbnail of saved background inside card
+                    constexpr int th_x = 8, th_y = 19, th_w = 52, th_h = 29;
+                    lr::ui_fill_round_rect(renderer, sx + th_x, sy + th_y, th_w, th_h, 5, t.preview_bg);
+                    SDL_Texture *thumb = thumb_cache.get(data_dir, meta.bg_name);
+                    if (thumb != nullptr) {
+                        SDL_Rect td{sx + th_x + 1, sy + th_y + 1, th_w - 2, th_h - 2};
+                        SDL_RenderCopy(renderer, thumb, nullptr, &td);
+                    } else {
+                        lr::ui_draw_diamond(renderer, sx + th_x + th_w / 2, sy + th_y + th_h / 2, 3, accent);
+                    }
+                    lr::ui_stroke_round_rect(renderer, sx + th_x, sy + th_y, th_w, th_h, 5, accent);
+
                     std::string line1 = meta.scenario;
-                    if (!meta.speaker.empty()) line1 += "  ·  " + meta.speaker;
-                    st.draw(sx + 14, sy + 22, truncate_str(line1, 30), accent, 10, lr::FontKind::Body);
-                    st.draw(sx + 14, sy + 36, truncate_str(meta.snippet, 33), t.muted, 9, lr::FontKind::Body);
+                    if (!meta.speaker.empty()) line1 += " · " + meta.speaker;
+                    st.draw(sx + 66, sy + 20, truncate_str(line1, 18), accent, 9, lr::FontKind::Body);
+                    if (meta.play_seconds > 0) {
+                        const std::string pt = lr::format_playtime(meta.play_seconds);
+                        const int pw = st.measure_width(pt, 8, lr::FontKind::Body);
+                        st.draw(sx + 203 - pw, sy + 20, pt, t.mint, 8, lr::FontKind::Body);
+                    }
+                    st.draw(sx + 66, sy + 34, truncate_str(meta.snippet, 22), t.muted, 9, lr::FontKind::Body);
                 } else {
                     st.draw_center(sx + 106, sy + 28, "— Empty Slot —", t.muted, 10, lr::FontKind::Italic);
                 }
@@ -1033,6 +1364,67 @@ int main(int, char **) {
 
             draw_footer(renderer, save_mode ? "Confirm: Save    Square: Delete    L / R: Page    Back: Return"
                                             : "Confirm: Load    Square: Delete    L / R: Page    Back: Return");
+        } else if (screen == Screen::Flowchart) {
+            draw_title(22, 8, "Route Flowchart");
+            lr::ui_fill_round_rect(renderer, 314, 12, 144, 18, 9, t.footer_bg);
+            lr::ui_fill_circle(renderer, 326, 21, 3, t.mint);
+            st.draw(333, 14, "Visited", t.footer_text, 9, lr::FontKind::Body);
+            lr::ui_fill_circle(renderer, 386, 21, 3, Color{180, 198, 230, 150});
+            st.draw(393, 14, "Locked / New", t.footer_text, 9, lr::FontKind::Body);
+            draw_subtitle(24, 31, "Jump straight to any story branch  (highlights visited scenes)",
+                          t.light_ui ? Color{242, 248, 255, 255} : t.muted);
+
+            auto node_rect = [](const FlowNode &fn) -> SDL_Rect {
+                if (fn.col == 0) return {22, 54 + fn.row * 36, 144, 28};
+                if (fn.col == 1) return {204, 54 + fn.row * 36, 156, 28};
+                return {382, 126, 80, 32};
+            };
+
+            // Connector lines (Common chain -> Branch point -> Heroine routes -> Epilogue)
+            const Color wire_sh = t.light_ui ? Color{36, 72, 148, 95} : Color{8, 10, 26, 120};
+            const Color wire = t.light_ui ? Color{242, 248, 255, 232} : Color{188, 194, 242, 195};
+            auto draw_wire = [&](int wx, int wy, int ww, int wh) {
+                lr::ui_fill(renderer, wx + 1, wy + 1, ww, wh, wire_sh);
+                lr::ui_fill(renderer, wx, wy, ww, wh, wire);
+            };
+            for (int r = 0; r < 4; ++r) {
+                draw_wire(94, 54 + r * 36 + 28, 2, 8);
+            }
+            const int branch_y = 54 + 4 * 36 + 14;
+            draw_wire(166, branch_y, 19, 2);
+            draw_wire(185, 54 + 14, 2, branch_y - (54 + 14) + 2);
+            for (int r = 0; r < 5; ++r) {
+                const int ry = 54 + r * 36 + 14;
+                draw_wire(185, ry, 19, 2);
+                draw_wire(360, ry, 11, 2);
+            }
+            draw_wire(371, 54 + 14, 2, 4 * 36 + 2);
+            draw_wire(371, 141, 11, 2);
+
+            for (int i = 0; i < kFlowNodeCount; ++i) {
+                const FlowNode &fn = kFlowNodes[i];
+                const SDL_Rect nr = node_rect(fn);
+                const bool sel = (i == flow_sel);
+                const bool visited = vn.is_scenario_visited(fn.scenario);
+                const Color acc = room_accent(fn.accent_slot);
+                const Color bg = sel ? t.btn_sel_bg : t.panel_bg;
+                const Color outer = sel ? Color{255, 255, 255, 240} : (visited ? t.mint : t.btn_border_idle);
+                lr::ui_draw_double_card(renderer, nr.x, nr.y, nr.w, nr.h, 9, bg, outer, t.panel_inner, t.panel_shadow);
+                lr::ui_fill_circle(renderer, nr.x + 10, nr.y + nr.h / 2, 3,
+                                   sel ? Color{255, 255, 255, 255} : (visited ? t.mint : t.divider));
+                const Color tc = sel ? Color{255, 255, 255, 255} : t.text;
+                if (fn.col < 2) {
+                    st.draw(nr.x + 18, nr.y + 7, fn.label, tc, 10, lr::FontKind::Body);
+                    st.draw(nr.x + nr.w - 48, nr.y + 8, fn.scenario, sel ? Color{226, 238, 255, 255} : acc, 9,
+                            lr::FontKind::Body);
+                } else {
+                    st.draw_center(nr.x + nr.w / 2 + 4, nr.y + 5, fn.label, tc, 9, lr::FontKind::Title);
+                    st.draw_center(nr.x + nr.w / 2 + 4, nr.y + 17, fn.scenario,
+                                   sel ? Color{226, 238, 255, 255} : acc, 8, lr::FontKind::Body);
+                }
+            }
+
+            draw_footer(renderer, "D-Pad: Navigate    Confirm: Jump to Scene    Back: Return");
         } else if (screen == Screen::Museum) {
             draw_title(24, 10, "Digital Museum");
             draw_subtitle(26, 34, "No game files bundled  ·  local PC data only",
@@ -1044,7 +1436,7 @@ int main(int, char **) {
                 draw_room_card(renderer, 22 + col * 224, 58 + row * 60, 212, 51, kRooms[i], i == museum_sel);
             }
 
-            draw_footer(renderer, "D-Pad: Select    X: Enter    O: Back");
+            draw_footer(renderer, "D-Pad: Select    X: Enter    START: Flowchart    O: Back");
         } else if (screen == Screen::Room) {
             const RoomInfo &room = kRooms[museum_sel];
             const Color accent = room_accent(room.accent_slot);
@@ -1057,16 +1449,54 @@ int main(int, char **) {
                 lr::ui_draw_double_card(renderer, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner,
                                         t.panel_shadow);
                 lr::ui_draw_ribbon_bow(renderer, 240, 56, accent, t.ribbon_center);
-                for (int i = 0; i < room.line_count; ++i) {
-                    st.draw(38, 72 + i * 19, room.body[i], t.text, 11, lr::FontKind::Body);
+                if (movies.empty()) {
+                    for (int i = 0; i < room.line_count; ++i) {
+                        st.draw(38, 72 + i * 19, room.body[i], t.text, 11, lr::FontKind::Body);
+                    }
+                } else {
+                    static const char *const kShortHistory[] = {
+                        "Luminous Rabbit brings Yosuga no Sora (PC, Sphere)",
+                        "to PlayStation Portable as a native homebrew engine.",
+                        "Converts your local .xp3 archives into PSP-ready",
+                        "scripts, images & audio.  18+ / NSFW & sensitive themes.",
+                    };
+                    for (int i = 0; i < 4; ++i) {
+                        st.draw(38, 71 + i * 19, kShortHistory[i], (i == 3) ? t.muted : t.text, 10, lr::FontKind::Body);
+                    }
+                    lr::ui_draw_lace_divider(renderer, 34, 156, 412, t.divider, accent);
+                    st.draw(38, 165, "Converted Movies (local):", accent, 10, lr::FontKind::Title);
+                    for (int m = 0; m < static_cast<int>(movies.size()) && m < 2; ++m) {
+                        const int mx = 38 + m * 204;
+                        char mtxt[64];
+                        std::snprintf(mtxt, sizeof mtxt, "Play: %s", movies[static_cast<std::size_t>(m)].title.c_str());
+                        draw_button(renderer, mx, 186, 192, 28, mtxt, m == movie_sel, accent);
+                    }
+                    footer = "Up/Dn: Movie    X: Play Movie    L / R: Room    O: Back";
                 }
             } else if (museum_sel == kRoomGallery) {
-                render_image_room(renderer, museum, museum.active_gallery(), museum.gallery_sel, museum.gallery_scroll,
-                                  museum.gallery_chars_ ? "Sprites" : "BG / CG",
-                                  "No converted images found in:", "data/bg/  or  data/char/", accent);
-                footer = "X: Fullscreen    Square: BG / Char    L / R: Room    O: Back";
+                std::vector<lr::MuseumEntry> filtered;
+                const std::vector<lr::MuseumEntry> *items_ptr = &museum.active_gallery();
+                if (gallery_seen_only && !museum.gallery_chars_) {
+                    for (const auto &e : museum.active_gallery()) {
+                        if (vn.is_cg_seen(e.name)) filtered.push_back(e);
+                    }
+                    items_ptr = &filtered;
+                }
+                char g_lbl[48];
+                if (museum.gallery_chars_) {
+                    std::snprintf(g_lbl, sizeof g_lbl, "Sprites");
+                } else {
+                    std::snprintf(g_lbl, sizeof g_lbl, "%s · %zu seen",
+                                  gallery_seen_only ? "Unlocked" : "All CG", vn.seen_cg_count());
+                }
+                render_image_room(renderer, museum, *items_ptr, museum.gallery_sel, museum.gallery_scroll,
+                                  g_lbl, gallery_seen_only ? "No CGs unlocked yet." : "No converted images found in:",
+                                  gallery_seen_only ? "Play scenes to unlock them!" : "data/bg/  or  data/char/",
+                                  accent, &vn, !museum.gallery_chars_);
+                footer = "X: Zoom    Sq: BG/Char    Tri: All/Seen    L/R: Room    O: Back";
             } else if (museum_sel == kRoomScripts) {
                 render_scripts_room(renderer, room, museum);
+                footer = "X: Open Route Flowchart    L / R: Room    O: Back";
             } else if (museum_sel == kRoomStats) {
                 render_stats_room(renderer, museum, vn, accent);
             } else if (museum_sel == kRoomCollection) {
@@ -1167,7 +1597,7 @@ int main(int, char **) {
             lr::ui_fill_round_rect(renderer, 334, 10, 126, 18, 9, t.footer_bg);
             st.draw_center(397, 12, "Up/Dn · </> · O: Back", t.footer_text, 9, lr::FontKind::Body);
 
-            constexpr int kTotalRows = 9;
+            constexpr int kTotalRows = 14;
             constexpr int kVisRows = 4;
             lr::clamp_scroll(box_sel, box_scroll, kTotalRows, kVisRows);
 
@@ -1218,6 +1648,29 @@ int main(int, char **) {
                     std::snprintf(buf, sizeof buf, "Box Size:  <  %s  >", lr::box_size_name(box_prefs.size));
                     draw_button(renderer, 22, ry, 428, 22, buf, sel, t.mint);
                     break;
+                case 9:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Skip Read Only", box_prefs.skip_read_only, sel, t.mint);
+                    break;
+                case 10:
+                    std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_master);
+                    draw_slider_row(renderer, 22, ry, 428, 22, "Master Volume", "0%", buf,
+                                    box_prefs.vol_master, 0, 100, sel, t.accent);
+                    break;
+                case 11:
+                    std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_bgm);
+                    draw_slider_row(renderer, 22, ry, 428, 22, "BGM Volume", "0%", buf,
+                                    box_prefs.vol_bgm, 0, 100, sel, t.lavender);
+                    break;
+                case 12:
+                    std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_sfx);
+                    draw_slider_row(renderer, 22, ry, 428, 22, "SFX Volume", "0%", buf,
+                                    box_prefs.vol_sfx, 0, 100, sel, t.gold);
+                    break;
+                case 13:
+                    std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_voice);
+                    draw_slider_row(renderer, 22, ry, 428, 22, "Voice Volume", "0%", buf,
+                                    box_prefs.vol_voice, 0, 100, sel, t.mint);
+                    break;
                 default:
                     break;
                 }
@@ -1239,6 +1692,8 @@ int main(int, char **) {
         SDL_Delay(16);
     }
 
+    stop_movie();
+    thumb_cache.clear();
     museum.destroy_preview();
     if (logo != nullptr) SDL_DestroyTexture(logo);
     lr::soft_text().shutdown();

@@ -44,6 +44,12 @@ OP_ON_GLOBAL_FLAG = 19 # args: [id]
 OP_IF = 20           # args: [expr, false_target_pc]
 OP_JUMP = 21         # args: [target_pc]
 OP_FLASH = 22        # args: [color, time]
+OP_ENV_SE = 23       # args: [file, fade]
+OP_STOP_ENV_SE = 24  # args: [id]
+OP_MOVE = 25         # args: [id, mx, my, time]
+OP_LEAVE = 26        # args: [id, mx, my, time]
+OP_CAMERA = 27       # args: [x, y, time]
+OP_TONE = 28         # args: [type]
 
 ATTR_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\x20\t\r\n]+))')
 
@@ -154,6 +160,32 @@ def compile_script(text: str) -> Tuple[List[Tuple[int, List[int]]], StringTable]
                 ops.append((OP_HIDE, []))
             elif low == "flash":
                 ops.append((OP_FLASH, [strings.add(attrs.get("color", "white")), strings.add(attrs.get("time", "300"))]))
+            elif low == "playenvse":
+                ops.append((OP_ENV_SE, [strings.add(attrs.get("file", "")), strings.add(attrs.get("fade", "0"))]))
+            elif low == "stopenvse":
+                ops.append((OP_STOP_ENV_SE, [strings.add(attrs.get("id", ""))]))
+            elif low == "move":
+                ops.append((OP_MOVE, [
+                    strings.add(attrs.get("id", "")),
+                    strings.add(attrs.get("mx", "0")),
+                    strings.add(attrs.get("my", "0")),
+                    strings.add(attrs.get("time", attrs.get("cycle", "500"))),
+                ]))
+            elif low == "leave":
+                ops.append((OP_LEAVE, [
+                    strings.add(attrs.get("id", "")),
+                    strings.add(attrs.get("mx", "0")),
+                    strings.add(attrs.get("my", "0")),
+                    strings.add(attrs.get("time", "800")),
+                ]))
+            elif low == "movecamera":
+                ops.append((OP_CAMERA, [
+                    strings.add(attrs.get("x", "0")),
+                    strings.add(attrs.get("y", "0")),
+                    strings.add(attrs.get("time", "800")),
+                ]))
+            elif low == "tone":
+                ops.append((OP_TONE, [strings.add(attrs.get("type", "").upper())]))
             elif low == "addselect":
                 flush_text()
                 choice_text = attrs.get("text", "").replace("\u3000", " ").strip()
