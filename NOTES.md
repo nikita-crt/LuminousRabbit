@@ -130,4 +130,5 @@
     13. **`Settings` desde el Menú de Pausa** regresando a `Pause` al salir.
   - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), binario Linux `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/bin/LuminousRabbit` (0 warnings), `PPSSPPHeadless` limpio y 8 capturas (`v9_01`–`v9_08`) revisadas.
   - **Auditoría de voces (`voice.xp3`)**: verificado **17,468 / 17,468** referencias de `@Talk voice=` coincidentes (0 faltantes). Extraídas las **17,555 voces** (`944 MB`, Ogg Vorbis `44.1 kHz` mono `96 kbps`) a `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/psp_data/voice/` y confirmada decodificación/reproducción con `SDL2_mixer`. Corregido el orden en `OP_TEXT` (frenar `skip_mode` antes de llamar a `play_voice` y detener `kChVoice` al pasar a una línea sin voz).
-- Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario, corregir cualquier bug que encuentre al jugar y preparar el release.
+  - **Opening completo (`yosuga.mpg`)**: convertido a `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/psp_data/movies/yosuga/` (`1,892` frames @ `15 fps`, `2:06`, `29 MB` totales incluyendo `audio.ogg`).
+- Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y publicar `v1.0.0` en GitHub.
