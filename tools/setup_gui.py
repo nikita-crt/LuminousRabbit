@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.8.3"
+APP_VERSION = "1.9.0"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -586,10 +586,18 @@ def diagnose_install(raw_out_dir: Path) -> dict:
         else:
             add("warn", "Voices (optional)", "No voice.pak found — game works fine without voices, or run 'Convert & Prepare'")
 
-        yosuga_meta = inspect_data / "movies" / "yosuga" / "meta.txt"
-        if yosuga_meta.is_file():
-            mov_n = _count_files(inspect_data / "movies" / "yosuga" / "frames", (".jpg",))
-            add("ok", "Opening movie", f"yosuga opening ready ({mov_n:,} frames)")
+        yosuga_dir = inspect_data / "movies" / "yosuga"
+        yosuga_meta = yosuga_dir / "meta.txt"
+        yosuga_lrmv = yosuga_dir / "video.lrmv"
+        if yosuga_lrmv.is_file() and yosuga_lrmv.stat().st_size > 100_000:
+            sz_mb = yosuga_lrmv.stat().st_size / (1024 * 1024)
+            add("ok", "Opening movie (LRMV)", f"Fast PSP video.lrmv ready ({sz_mb:.1f} MB)")
+        elif yosuga_meta.is_file():
+            mov_n = _count_files(yosuga_dir / "frames", (".jpg",))
+            if mov_n > 0:
+                add("fixable", "Legacy JPEG movie", f"{mov_n:,} slow JPEGs — upgrade to fast 1-file video.lrmv!", fix="pack_movies", src=inspect_data / "movies")
+            else:
+                add("warn", "Opening movie (optional)", "Incomplete — re-run 'Convert & Prepare'")
         else:
             add("warn", "Opening movie (optional)", "Not converted (optional — requires ffmpeg)")
 
@@ -653,7 +661,30 @@ def repair_install(
             dst = target / "EBOOT.PBP"
             shutil.move(str(src), str(dst))
             actions.append(f"Moved EBOOT.PBP into {target}")
-            log(f"Moved EBOOT.PBP -> {dst}")
+        elif fix == "pack_movies" and src is not None and src.is_dir():
+            ensure_tools_on_path()
+            import pack_movie
+
+            for mdir in sorted(src.iterdir()):
+                fdir = mdir / "frames"
+                if not fdir.is_dir():
+                    continue
+                lrmv_out = mdir / "video.lrmv"
+                if lrmv_out.is_file() and lrmv_out.stat().st_size > 100_000:
+                    continue
+                fps = 15
+                meta_f = mdir / "meta.txt"
+                if meta_f.is_file():
+                    for line in meta_f.read_text(encoding="utf-8", errors="ignore").splitlines():
+                        if line.startswith("fps="):
+                            try:
+                                fps = max(1, int(line[4:].strip()))
+                            except ValueError:
+                                pass
+                log(f"Packing fast PSP movie {mdir.name}/video.lrmv...")
+                n = pack_movie.pack_frames_to_lrmv(fdir, lrmv_out, fps=fps, width=320, height=180, progress=progress)
+                actions.append(f"Upgraded {mdir.name} ({n:,} frames) -> fast video.lrmv")
+                log(f"Packed {mdir.name}/video.lrmv ({n:,} frames)")
         elif fix == "copy_eboot" and src is not None and src.is_file():
             dst = target / "EBOOT.PBP"
             shutil.copy2(src, dst)

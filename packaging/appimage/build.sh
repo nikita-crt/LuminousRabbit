@@ -37,7 +37,7 @@ read -r -a SDL_LIBS <<< "$(pkg-config --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer
   "$ROOT/src/soft_ui.cpp" \
   "$ROOT/src/theme.cpp" \
   "$ROOT/src/vn_engine.cpp" \
-  "${SDL_CFLAGS[@]}" "${SDL_LIBS[@]}" \
+  "${SDL_CFLAGS[@]}" "${SDL_LIBS[@]}" -lz \
   -o "$PLAYER_BIN"
 strip --strip-unneeded "$PLAYER_BIN" || true
 
@@ -99,6 +99,7 @@ PY="${PYTHON:-python3}"
   --add-data "$ROOT/tools/kag_compile.py:." \
   --add-data "$ROOT/tools/build_psp_data.py:." \
   --add-data "$ROOT/tools/pack_pak.py:." \
+  --add-data "$ROOT/tools/pack_movie.py:." \
   --add-data "$ROOT/tools/convert_movies.py:." \
   --add-data "$ROOT/assets/logo_120.png:." \
   --add-binary "$WORK/tlg2png:." \

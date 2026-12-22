@@ -108,6 +108,7 @@ struct TextBoxPrefs {
     DisplayFontId gui_font{DisplayFontId::OpenSans};
     int gui_font_scale{1};     // 0=Small (+0), 1=Normal (+1), 2=Large (+2), 3=X-Large (+3)
     bool gui_style_titles{false};
+    bool hide_extras_notice{false};  // Suppress startup notice if voices/movies are missing
 
     // Independent volume mixer (0..100%)
     int vol_master{90};

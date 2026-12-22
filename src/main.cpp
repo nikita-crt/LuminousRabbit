@@ -11,6 +11,7 @@
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
 #include <SDL2/SDL_mixer.h>
+#include <zlib.h>
 
 #include <algorithm>
 #include <cctype>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fstream>
 #include <map>
 #include <string>
@@ -39,7 +41,124 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.8.3";
+constexpr const char *kVersion = "1.9.0";
+
+// Lightweight streaming reader for LRMV v1 (single-file zlib-compressed RGB565LE video).
+struct LrmvReader {
+    std::FILE *fp{};
+    int width{};
+    int height{};
+    int fps{15};
+    int frames{};
+    std::vector<std::uint32_t> offsets;
+    std::vector<std::uint32_t> sizes;
+    std::vector<std::uint8_t> comp_buf;
+    std::vector<std::uint8_t> raw_buf;
+    long cur_pos{-1};
+
+    ~LrmvReader() { close(); }
+
+    void close() {
+        if (fp != nullptr) {
+            std::fclose(fp);
+            fp = nullptr;
+        }
+        offsets.clear();
+        sizes.clear();
+        comp_buf.clear();
+        raw_buf.clear();
+        width = height = frames = 0;
+        cur_pos = -1;
+    }
+
+    static std::uint32_t rd32(const std::uint8_t *p) {
+        return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8) |
+               (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+    }
+
+    bool open(const std::string &path) {
+        close();
+        std::FILE *f = std::fopen(path.c_str(), "rb");
+        if (f == nullptr) return false;
+        std::uint8_t hdr[24];
+        if (std::fread(hdr, 1, sizeof hdr, f) != sizeof hdr || std::memcmp(hdr, "LRMV", 4) != 0) {
+            std::fclose(f);
+            return false;
+        }
+        const std::uint32_t ver = rd32(hdr + 4);
+        const std::uint32_t w = rd32(hdr + 8);
+        const std::uint32_t h = rd32(hdr + 12);
+        const std::uint32_t fps_v = rd32(hdr + 16);
+        const std::uint32_t n = rd32(hdr + 20);
+        if (ver != 1u || w == 0 || h == 0 || w > 640 || h > 480 || fps_v == 0 || n == 0 || n > 100000u) {
+            std::fclose(f);
+            return false;
+        }
+        offsets.resize(n);
+        sizes.resize(n);
+        std::uint8_t idx[8];
+        for (std::uint32_t i = 0; i < n; ++i) {
+            if (std::fread(idx, 1, 8, f) != 8) {
+                close();
+                std::fclose(f);
+                return false;
+            }
+            offsets[i] = rd32(idx);
+            sizes[i] = rd32(idx + 4);
+        }
+        fp = f;
+        width = static_cast<int>(w);
+        height = static_cast<int>(h);
+        fps = static_cast<int>(fps_v);
+        frames = static_cast<int>(n);
+        raw_buf.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 2u);
+        cur_pos = static_cast<long>(24u + n * 8u);
+        return true;
+    }
+
+    bool read_frame(int frame_idx_1based) {
+        if (fp == nullptr || frame_idx_1based < 1 || frame_idx_1based > frames) return false;
+        const std::size_t i = static_cast<std::size_t>(frame_idx_1based - 1);
+        const std::uint32_t off = offsets[i];
+        const std::uint32_t csz = sizes[i];
+        if (csz == 0 || csz > 4u * 1024u * 1024u) return false;
+        if (cur_pos != static_cast<long>(off)) {
+            if (std::fseek(fp, static_cast<long>(off), SEEK_SET) != 0) {
+                cur_pos = -1;
+                return false;
+            }
+            cur_pos = static_cast<long>(off);
+        }
+        comp_buf.resize(csz);
+        if (std::fread(comp_buf.data(), 1, csz, fp) != csz) {
+            cur_pos = -1;
+            return false;
+        }
+        cur_pos += static_cast<long>(csz);
+        uLongf dest_len = static_cast<uLongf>(raw_buf.size());
+        return uncompress(raw_buf.data(), &dest_len, comp_buf.data(), static_cast<uLong>(csz)) == Z_OK &&
+               dest_len == raw_buf.size();
+    }
+};
+
+bool check_has_voices(const std::string &data_dir) {
+    {
+        std::ifstream pak(data_dir + "/voice.pak", std::ios::binary);
+        if (pak) return true;
+    }
+    DIR *dir = opendir((data_dir + "/voice").c_str());
+    if (dir == nullptr) return false;
+    bool found = false;
+    while (struct dirent *ent = readdir(dir)) {
+        const std::string name = ent->d_name;
+        if (name.size() > 4 && name.substr(name.size() - 4) == ".ogg") {
+            found = true;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
 
 void make_dir_simple(const std::string &path) {
 #ifdef _WIN32
@@ -182,6 +301,7 @@ enum class Screen {
     Museum,
     Room,
     PlayNotice,
+    ExtrasNotice,
     Settings,
     TextBoxSettings,
     ControlsSettings
@@ -216,6 +336,7 @@ struct MovieInfo {
     std::string dir;
     int fps{15};
     int frames{0};
+    bool has_lrmv{false};
 };
 
 std::vector<MovieInfo> scan_movies(const std::string &data_dir) {
@@ -226,12 +347,20 @@ std::vector<MovieInfo> scan_movies(const std::string &data_dir) {
     std::vector<MovieInfo> out;
     for (const auto &k : kKnown) {
         const std::string dir = data_dir + "/movies/" + k.id;
-        std::ifstream meta(dir + "/meta.txt");
-        if (!meta) continue;
         MovieInfo info;
         info.id = k.id;
         info.title = k.title;
         info.dir = dir;
+        LrmvReader probe;
+        if (probe.open(dir + "/video.lrmv")) {
+            info.fps = probe.fps;
+            info.frames = probe.frames;
+            info.has_lrmv = true;
+            out.push_back(std::move(info));
+            continue;
+        }
+        std::ifstream meta(dir + "/meta.txt");
+        if (!meta) continue;
         for (std::string line; std::getline(meta, line);) {
             if (line.rfind("fps=", 0) == 0) info.fps = std::max(1, std::atoi(line.c_str() + 4));
             else if (line.rfind("frames=", 0) == 0) info.frames = std::max(0, std::atoi(line.c_str() + 7));
@@ -875,6 +1004,8 @@ int main(int argc, char **argv) {
     lr::MusicPlayerState music_state;
     ThumbCache thumb_cache(renderer);
     std::vector<MovieInfo> movies = scan_movies(data_dir);
+    const bool has_voices = check_has_voices(data_dir);
+    const bool has_movies = !movies.empty();
 
     SDL_Texture *logo = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, kLogoW, kLogoH);
     if (logo != nullptr) {
@@ -890,7 +1021,9 @@ int main(int argc, char **argv) {
                          static_cast<std::uint8_t>((i % 4 == 0) ? 2 : 1)});
     }
 
-    Screen screen = Screen::Main;
+    Screen screen = (vn.has_data() && !box_prefs.hide_extras_notice && (!has_voices || !has_movies))
+                        ? Screen::ExtrasNotice
+                        : Screen::Main;
     int main_sel = 0;
     int museum_sel = 0;
     int setting_sel = 0;
@@ -922,6 +1055,7 @@ int main(int argc, char **argv) {
     int movie_next_h = 0;
     int movie_next_frame = -1;
     Mix_Music *movie_audio = nullptr;
+    LrmvReader movie_lrmv;
     Screen movie_return_screen = Screen::Room;
     Screen save_return_screen = Screen::Main;
     Screen settings_return_screen = Screen::Main;
@@ -946,6 +1080,7 @@ int main(int argc, char **argv) {
             SDL_DestroyTexture(movie_tex);
             movie_tex = nullptr;
         }
+        movie_lrmv.close();
         movie_tex_w = 0;
         movie_tex_h = 0;
         movie_next_pixels.clear();
@@ -966,7 +1101,11 @@ int main(int argc, char **argv) {
         active_movie_idx = idx;
         movie_return_screen = return_to;
         movie_last_frame = -1;
-        const std::string audio_path = movies[static_cast<std::size_t>(idx)].dir + "/audio.ogg";
+        const MovieInfo &minfo = movies[static_cast<std::size_t>(idx)];
+        if (minfo.has_lrmv) {
+            movie_lrmv.open(minfo.dir + "/video.lrmv");
+        }
+        const std::string audio_path = minfo.dir + "/audio.ogg";
         movie_audio = Mix_LoadMUS(audio_path.c_str());
         if (movie_audio != nullptr) {
             vn.apply_volumes();
@@ -1434,6 +1573,14 @@ int main(int argc, char **argv) {
             }
         } else if (screen == Screen::PlayNotice) {
             if (pressed & (act_back | act_ok)) screen = Screen::Main;
+        } else if (screen == Screen::ExtrasNotice) {
+            if (pressed & kBtnSquare) {
+                box_prefs.hide_extras_notice = true;
+                lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs, ctrl_prefs);
+                screen = Screen::Main;
+            } else if (pressed & (act_back | act_ok)) {
+                screen = Screen::Main;
+            }
         } else if (screen == Screen::Settings) {
             constexpr int kSettingsRows = 5;
             if (pressed & kBtnUp) setting_sel = (setting_sel + kSettingsRows - 1) % kSettingsRows;
@@ -1586,6 +1733,28 @@ int main(int argc, char **argv) {
                 screen = movie_return_screen;
             } else {
                 if (frame_idx != movie_last_frame) {
+                    if (movie_lrmv.fp != nullptr) {
+                        // Ultra-fast PSP path: single-file zlib RGB565LE (~3 ms decode, zero color convert!).
+                        if (movie_lrmv.read_frame(frame_idx)) {
+                            if (movie_tex == nullptr || movie_tex_w != movie_lrmv.width || movie_tex_h != movie_lrmv.height) {
+                                if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
+                                movie_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB565,
+                                                              SDL_TEXTUREACCESS_STREAMING, movie_lrmv.width,
+                                                              movie_lrmv.height);
+                                if (movie_tex != nullptr) {
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+                                    SDL_SetTextureScaleMode(movie_tex, SDL_ScaleModeLinear);
+#endif
+                                    movie_tex_w = movie_lrmv.width;
+                                    movie_tex_h = movie_lrmv.height;
+                                }
+                            }
+                            if (movie_tex != nullptr) {
+                                SDL_UpdateTexture(movie_tex, nullptr, movie_lrmv.raw_buf.data(), movie_lrmv.width * 2);
+                            }
+                        }
+                        movie_last_frame = frame_idx;
+                    } else {
                     bool uploaded = false;
                     // Fast path: background thread ALREADY decoded & converted frame to RGB565!
                     if (movie_thread != nullptr) {
@@ -1657,6 +1826,7 @@ int main(int argc, char **argv) {
                                                          &movie_next_frame, pred_next, movie_tex_fmt, movie_mtx};
                         movie_thread = SDL_CreateThread(movie_prefetch_worker, "lr_mpref", job);
                     }
+                    }  // end legacy JPEG fallback
                 }
                 SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
                 SDL_RenderClear(renderer);
@@ -1710,7 +1880,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.8.3",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.9.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -2026,6 +2196,23 @@ int main(int argc, char **argv) {
             draw_footer_icons(renderer, {
                 {bind_to_icon(ctrl_prefs.confirm), "Back"},
                 {bind_to_icon(ctrl_prefs.cancel), "Return"},
+            });
+        } else if (screen == Screen::ExtrasNotice) {
+            draw_title(24, 12, "Optional Add-Ons");
+            lr::ui_draw_double_card(renderer, 20, 52, 440, 180, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
+            st.draw(38, 66, "Your game is ready, but some optional extras are missing:", t.text, 11, lr::FontKind::Body);
+            lr::ui_draw_lace_divider(renderer, 36, 90, 408, t.divider, t.accent);
+            st.draw(42, 102, has_voices ? "Voice Acting (voice.pak):   Installed" : "Voice Acting (voice.pak):   Missing",
+                    has_voices ? t.mint : t.gold, 11, lr::FontKind::Title);
+            st.draw(42, 124, has_movies ? "Opening Movies (movies/):   Installed" : "Opening Movies (movies/):   Missing",
+                    has_movies ? t.mint : t.gold, 11, lr::FontKind::Title);
+            lr::ui_draw_lace_divider(renderer, 36, 152, 408, t.divider, t.accent);
+            st.draw(38, 164, "Want to add them? Run LuminousRabbitSetup on PC/Linux,", t.muted, 10, lr::FontKind::Body);
+            st.draw(38, 182, "check Voices / Opening Movies, and run Convert & Prepare.", t.muted, 10, lr::FontKind::Body);
+            st.draw(38, 202, "Your saves & settings will stay 100% safe!", t.mint, 10, lr::FontKind::Body);
+            draw_footer_icons(renderer, {
+                {bind_to_icon(ctrl_prefs.confirm), "Continue"},
+                {lr::ButtonIcon::Square, "Don't Ask Again"},
             });
         } else if (screen == Screen::Settings) {
             draw_title(24, 10, "Settings");

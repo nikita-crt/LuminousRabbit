@@ -408,6 +408,7 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "gui_font=" << static_cast<int>(box.gui_font) << '\n';
     out << "gui_font_scale=" << box.gui_font_scale << '\n';
     out << "gui_style_titles=" << (box.gui_style_titles ? 1 : 0) << '\n';
+    out << "hide_extras_notice=" << (box.hide_extras_notice ? 1 : 0) << '\n';
     out << "vol_master=" << box.vol_master << '\n';
     out << "vol_bgm=" << box.vol_bgm << '\n';
     out << "vol_sfx=" << box.vol_sfx << '\n';
@@ -471,6 +472,8 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
             box.gui_font_scale = std::max(0, std::min(3, std::atoi(line.c_str() + 15)));
         } else if (line.rfind("gui_style_titles=", 0) == 0) {
             box.gui_style_titles = (std::atoi(line.c_str() + 17) != 0);
+        } else if (line.rfind("hide_extras_notice=", 0) == 0) {
+            box.hide_extras_notice = (std::atoi(line.c_str() + 19) != 0);
         } else if (line.rfind("vol_master=", 0) == 0) {
             box.vol_master = std::max(0, std::min(100, std::atoi(line.c_str() + 11)));
         } else if (line.rfind("vol_bgm=", 0) == 0) {

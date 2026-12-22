@@ -31,6 +31,7 @@ def _hidden_subprocess_kwargs() -> dict:
     return {}
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pack_movie
 import xp3_extract
 
 
@@ -57,6 +58,12 @@ def convert_one(src_mpg: Path, dest_dir: Path, fps: int) -> None:
     )
     frame_count = len(list(frames_dir.glob("*.jpg")))
     (dest_dir / "meta.txt").write_text(f"fps={fps}\nframes={frame_count}\n", encoding="utf-8")
+    lrmv_path = dest_dir / "video.lrmv"
+    if frame_count > 0:
+        try:
+            pack_movie.pack_frames_to_lrmv(frames_dir, lrmv_path, fps=fps, width=320, height=180)
+        except Exception as exc:
+            print(f"Warning: LRMV pack skipped ({exc}); keeping JPEG frames.")
     print(f"Converted {src_mpg.name} -> {dest_dir} ({frame_count} frames @ {fps} fps)")
 
 

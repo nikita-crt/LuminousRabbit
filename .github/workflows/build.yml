@@ -67,7 +67,7 @@ jobs:
           g++ -std=c++17 -O2 -Wall -Wextra -mwindows \
             src/main.cpp src/museum.cpp src/music_player.cpp \
             src/pak_archive.cpp src/soft_ui.cpp src/theme.cpp src/vn_engine.cpp \
-            $(pkg-config --cflags --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer vorbisfile) \
+            $(pkg-config --cflags --libs sdl2 SDL2_ttf SDL2_image SDL2_mixer vorbisfile) -lz \
             -o dist_win/pc_bin/LuminousRabbit.exe
           # Collect runtime DLL dependencies for both binaries (zero manual installs!)
           ldd dist_win/tlg2png.exe | awk '/\/ucrt64\/bin\// {print $3}' | sort -u | xargs -r cp -t dist_win/
@@ -92,6 +92,7 @@ jobs:
             --add-data "tools/kag_compile.py;." `
             --add-data "tools/build_psp_data.py;." `
             --add-data "tools/pack_pak.py;." `
+            --add-data "tools/pack_movie.py;." `
             --add-data "tools/convert_movies.py;." `
             --add-data "assets/logo_120.png;." `
             --add-binary "dist_win/tlg2png.exe;." `
