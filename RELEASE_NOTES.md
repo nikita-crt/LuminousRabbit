@@ -1,5 +1,13 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.7
+
+### Fixed
+
+- **Troubleshooter (`Check & Fix`) window overflow:** made the **PSP / Folder Troubleshooter** dialog larger, resizable (`680×580`), scrollable with mouse wheel support, pinned the progress bar and **Auto-Fix / Re-Scan / Close** buttons to the bottom so they can never get cut off, and wrapped long path details cleanly.
+
+---
+
 ## v1.9.6
 
 Use **Update PSP** or **Check & Fix -> Auto-Fix** in the Setup app — no more manual file copying!

@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.6"
+APP_VERSION = "1.9.7"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -1515,31 +1515,63 @@ def launch_gui() -> int:
             return
         win = tk.Toplevel(root)
         win.title("Luminous Rabbit — PSP Troubleshooter")
-        win.geometry("560x430")
-        win.resizable(False, False)
+        win.geometry("680x580")
+        win.minsize(600, 460)
+        win.resizable(True, True)
         win.configure(bg=BG)
         win.transient(root)
 
-        hdr = tk.Frame(win, bg=HEADER, height=56)
+        hdr = tk.Frame(win, bg=HEADER, height=58)
         hdr.pack(fill="x")
         hdr.pack_propagate(False)
-        tk.Label(hdr, text="PSP / Folder Troubleshooter", font=("Segoe UI", 14, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w", padx=18, pady=(8, 0))
+        tk.Label(hdr, text="PSP / Folder Troubleshooter", font=("Segoe UI", 14, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w", padx=18, pady=(9, 0))
         lbl_target = tk.Label(hdr, text="", font=("Segoe UI", 8), fg="#E6F0FF", bg=HEADER)
         lbl_target.pack(anchor="w", padx=18)
 
         body = tk.Frame(win, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
         body.pack(fill="both", expand=True, padx=14, pady=12)
 
-        list_frame = tk.Frame(body, bg=CARD)
-        list_frame.pack(fill="both", expand=True, padx=12, pady=(10, 6))
-
-        tbar = ttk.Progressbar(body, style="Sora.Horizontal.TProgressbar", maximum=100.0, value=0.0)
-        tbar.pack(fill="x", padx=12, pady=(2, 2))
-        tstatus = tk.StringVar(value="Scanning...")
-        tk.Label(body, textvariable=tstatus, font=("Segoe UI", 8), fg=MUTED, bg=CARD).pack(anchor="w", padx=12)
-
+        # Pin footer controls to the bottom FIRST so rows can never push Auto-Fix off-screen.
         tbtns = tk.Frame(body, bg=CARD)
-        tbtns.pack(fill="x", padx=12, pady=10)
+        tbtns.pack(side="bottom", fill="x", padx=12, pady=(6, 10))
+        tstatus = tk.StringVar(value="Scanning...")
+        tk.Label(body, textvariable=tstatus, font=("Segoe UI", 8), fg=MUTED, bg=CARD).pack(side="bottom", anchor="w", padx=12, pady=(0, 2))
+        tbar = ttk.Progressbar(body, style="Sora.Horizontal.TProgressbar", maximum=100.0, value=0.0)
+        tbar.pack(side="bottom", fill="x", padx=12, pady=(4, 2))
+
+        scroll_wrap = tk.Frame(body, bg=CARD)
+        scroll_wrap.pack(fill="both", expand=True, padx=(12, 6), pady=(10, 4))
+        canvas = tk.Canvas(scroll_wrap, bg=CARD, highlightthickness=0, bd=0)
+        vbar = ttk.Scrollbar(scroll_wrap, orient="vertical", command=canvas.yview)
+        list_frame = tk.Frame(canvas, bg=CARD)
+        list_win = canvas.create_window((0, 0), window=list_frame, anchor="nw")
+        canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        def _sync_scroll(_evt=None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _sync_width(evt) -> None:
+            canvas.itemconfigure(list_win, width=evt.width)
+
+        def _on_wheel(evt) -> None:
+            if getattr(evt, "num", None) == 4:
+                canvas.yview_scroll(-1, "units")
+            elif getattr(evt, "num", None) == 5:
+                canvas.yview_scroll(1, "units")
+            elif getattr(evt, "delta", 0):
+                canvas.yview_scroll(int(-evt.delta / 120), "units")
+
+        list_frame.bind("<Configure>", _sync_scroll)
+        canvas.bind("<Configure>", _sync_width)
+        canvas.bind("<MouseWheel>", _on_wheel)
+        canvas.bind("<Button-4>", _on_wheel)
+        canvas.bind("<Button-5>", _on_wheel)
+        list_frame.bind("<MouseWheel>", _on_wheel)
+        list_frame.bind("<Button-4>", _on_wheel)
+        list_frame.bind("<Button-5>", _on_wheel)
+
         state: dict = {"report": None, "fixing": False}
 
         def render_report() -> None:
@@ -1561,7 +1593,8 @@ def launch_gui() -> int:
                 info_col = tk.Frame(row, bg="#F6F9FF")
                 info_col.pack(side="left", fill="x", expand=True, padx=8, pady=3)
                 tk.Label(info_col, text=it["title"], font=("Segoe UI", 9, "bold"), fg=TEXT, bg="#F6F9FF", anchor="w").pack(fill="x")
-                tk.Label(info_col, text=it["detail"], font=("Segoe UI", 8), fg=MUTED, bg="#F6F9FF", anchor="w").pack(fill="x")
+                tk.Label(info_col, text=it["detail"], font=("Segoe UI", 8), fg=MUTED, bg="#F6F9FF", anchor="w", justify="left", wraplength=510).pack(fill="x")
+            canvas.yview_moveto(0.0)
 
             nfix = rep["auto_fix_count"]
             if nfix > 0:
