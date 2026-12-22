@@ -9,10 +9,20 @@
 #include <SDL2/SDL.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace lr {
+
+constexpr int kSpectrumBands = 16;
+
+// Lock-free real-time PCM spectrum analyzer fed from SDL2_mixer's Mix_SetPostMix callback.
+// Zero allocations, zero mutexes, safe on PSP, Linux, and Windows.
+void audio_spectrum_feed_pcm(const std::int16_t *samples, int frame_count, int channels, int sample_rate);
+void audio_spectrum_read(float out_bars[kSpectrumBands]);
+void audio_spectrum_reset();
+void audio_spectrum_set_active(bool active);
 
 enum class AudioFilter { All = 0, Bgm = 1, Se = 2 };
 

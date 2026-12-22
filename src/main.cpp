@@ -32,7 +32,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.3.0";
+constexpr const char *kVersion = "1.4.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -608,7 +608,19 @@ void render_scripts_room(SDL_Renderer *r, const RoomInfo &room, const lr::Museum
 
 }  // namespace
 
-int main(int, char **) {
+int main(int argc, char **argv) {
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-v") == 0) {
+            std::printf("Luminous Rabbit %s\n", kVersion);
+            return 0;
+        }
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+            std::printf("Luminous Rabbit %s — PSP/PC Visual Novel Launcher & Digital Museum\n", kVersion);
+            std::printf("Usage: LuminousRabbit [--version | --help]\n");
+            std::printf("Place converted game data in ./data/ next to the binary.\n");
+            return 0;
+        }
+    }
 #ifdef __PSP__
     sceCtrlSetSamplingCycle(0);
     sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);

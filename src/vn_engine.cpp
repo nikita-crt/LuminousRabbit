@@ -1,5 +1,6 @@
 #include "vn_engine.hpp"
 
+#include "music_player.hpp"
 #include "soft_ui.hpp"
 
 #include <SDL2/SDL_image.h>
@@ -170,6 +171,19 @@ int scale_vol(int master, int chan) {
     return pct * MIX_MAX_VOLUME / 100;
 }
 
+int g_mix_freq = 44100;
+std::uint16_t g_mix_fmt = AUDIO_S16SYS;
+int g_mix_channels = 2;
+
+void postmix_spectrum_cb(void *, Uint8 *stream, int len) {
+    if (stream == nullptr || len <= 0) return;
+    if (g_mix_fmt != AUDIO_S16SYS && g_mix_fmt != AUDIO_S16LSB) return;
+    if (g_mix_channels <= 0) return;
+    const int bytes_per_frame = g_mix_channels * static_cast<int>(sizeof(std::int16_t));
+    const int frames = len / bytes_per_frame;
+    audio_spectrum_feed_pcm(reinterpret_cast<const std::int16_t *>(stream), frames, g_mix_channels, g_mix_freq);
+}
+
 }  // namespace
 
 std::string format_playtime(std::uint64_t seconds) {
@@ -250,6 +264,8 @@ VnEngine::VnEngine(SDL_Renderer *renderer, const std::string &data_dir)
     if (Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048) == 0) {
         audio_ready_ = true;
         Mix_AllocateChannels(4);
+        Mix_QuerySpec(&g_mix_freq, &g_mix_fmt, &g_mix_channels);
+        Mix_SetPostMix(postmix_spectrum_cb, nullptr);
     }
     voice_pak_.open(data_dir_ + "/voice.pak");
     std::ifstream order(data_dir_ + "/scripts/order.txt");
@@ -269,7 +285,10 @@ VnEngine::~VnEngine() {
     clear_prev_bg();
     if (bg_texture_ != nullptr) SDL_DestroyTexture(bg_texture_);
     clear_char_textures();
-    if (audio_ready_) Mix_CloseAudio();
+    if (audio_ready_) {
+        Mix_SetPostMix(nullptr, nullptr);
+        Mix_CloseAudio();
+    }
     IMG_Quit();
 }
 
@@ -476,6 +495,7 @@ void VnEngine::stop_audio() {
         voice_chunk_ = nullptr;
     }
     stop_env_se();
+    audio_spectrum_reset();
     playing_label_.clear();
 }
 

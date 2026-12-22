@@ -2,7 +2,10 @@
 
 #include "soft_ui.hpp"
 
+#include <SDL2/SDL_mixer.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -12,6 +15,39 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
+constexpr float kPi = 3.14159265358979323846f;
+
+// Log-spaced piano/vocal/string frequencies (E2 .. G8) for balanced 16-band visualization.
+constexpr float kBandFreqs[kSpectrumBands] = {
+    82.4f,  104.0f, 130.8f, 164.8f, 207.7f, 261.6f, 329.6f, 415.3f,
+    523.3f, 659.3f, 830.6f, 1046.5f, 1396.9f, 1975.5f, 2960.0f, 4978.0f,
+};
+
+// Gentle presence boost so treble piano notes shine next to warm low chords.
+constexpr float kBandGain[kSpectrumBands] = {
+    0.85f, 0.90f, 0.95f, 1.00f, 1.05f, 1.10f, 1.18f, 1.28f,
+    1.40f, 1.55f, 1.75f, 2.00f, 2.35f, 2.80f, 3.30f, 3.90f,
+};
+
+std::atomic<float> g_spectrum_raw[kSpectrumBands]{};
+std::atomic<int> g_spectrum_ttl{0};
+std::atomic<int> g_spectrum_feed_count{0};
+std::atomic<bool> g_spectrum_force_active{false};
+
+// Precomputed Hann window for a 512-sample analysis slice (~11.6 ms @ 44.1 kHz).
+constexpr int kSliceLen = 512;
+const float *get_hann_window() {
+    static float win[kSliceLen];
+    static bool init = false;
+    if (!init) {
+        for (int i = 0; i < kSliceLen; ++i) {
+            win[i] = 0.5f * (1.0f - std::cos((2.0f * kPi * static_cast<float>(i)) /
+                                             static_cast<float>(kSliceLen - 1)));
+        }
+        init = true;
+    }
+    return win;
+}
 
 using Col = Rgba;
 
@@ -122,7 +158,7 @@ void draw_landscape(SDL_Renderer *r, float elapsed, bool is_playing, bool sora_s
 }
 
 void draw_lcd_and_piano(SDL_Renderer *r, int dx, int dy, int dw, const std::string &title, bool is_playing,
-                        bool is_se, std::uint32_t elapsed_sec, float anim_t) {
+                        bool is_se, std::uint32_t elapsed_sec, const float bars[kSpectrumBands]) {
     SoftText &st = soft_text();
     const int lx = dx + 11;
     const int ly = dy + 24;
@@ -158,26 +194,20 @@ void draw_lcd_and_piano(SDL_Renderer *r, int dx, int dy, int dw, const std::stri
     const std::string show_title = title.empty() ? "Select a track" : trunc(title, 26);
     st.draw(lx + 10, ly + 23, show_title, {240, 255, 248, 255}, 12, FontKind::Title);
 
-    // 16-band serene piano-wave LCD spectrum analyzer (centered symmetrically)
-    const int bar_count = 16;
+    // 16-band real-time audio spectrum analyzer (driven by live SDL2_mixer PCM)
+    const int bar_count = kSpectrumBands;
     const int bar_step = 12;
     const int eq_start_x = lx + (lw - bar_count * bar_step) / 2 + 1;
     const int base_y = ly + lh - 7;
     const int max_h = 26;
     for (int i = 0; i < bar_count; ++i) {
-        int h = 2;
-        if (is_playing) {
-            const float fi = static_cast<float>(i);
-            const float wave1 = 0.5f + 0.5f * std::sin(anim_t * (is_se ? 9.f : 3.2f) + fi * 0.55f);
-            const float wave2 = 0.5f + 0.5f * std::sin(anim_t * (is_se ? 13.f : 1.9f) - fi * 0.35f);
-            const float arch = 1.0f - std::fabs(fi - 7.5f) / 10.5f;
-            h = 3 + static_cast<int>((0.25f + 0.75f * arch) * (0.45f * wave1 + 0.55f * wave2) * max_h);
-        }
+        const float lvl = std::max(0.0f, std::min(1.0f, bars[i]));
+        const int h = (lvl > 0.02f) ? (2 + static_cast<int>(lvl * static_cast<float>(max_h))) : 2;
         const int bx = eq_start_x + i * bar_step;
         for (int seg = 0; seg < h; seg += 3) {
             const float ratio = static_cast<float>(seg) / static_cast<float>(max_h);
-            const Col seg_c = is_playing ? lerp_col({88, 224, 174, 232}, {214, 255, 210, 250}, ratio)
-                                         : Col{52, 92, 94, 175};
+            const Col seg_c = (lvl > 0.02f) ? lerp_col({88, 224, 174, 232}, {214, 255, 210, 250}, ratio)
+                                            : Col{52, 92, 94, 175};
             ui_fill(r, bx, base_y - seg - 2, bar_step - 3, 2, seg_c);
         }
     }
@@ -193,13 +223,15 @@ void draw_lcd_and_piano(SDL_Renderer *r, int dx, int dy, int dw, const std::stri
 
     ui_fill_round_rect(r, start_x - 3, ky - 2, key_w * kWhite + 6, kh + 4, 4, {104, 130, 140, 210});
 
-    const int active_k1 = is_playing ? static_cast<int>(anim_t * 2.1f) % kWhite : -1;
-    const int active_k2 = is_playing ? (static_cast<int>(anim_t * 1.4f) + 4) % kWhite : -1;
-    const int active_k3 = is_playing ? (static_cast<int>(anim_t * 1.0f) + 9) % kWhite : -1;
-
+    // Map the 16 live frequency bands directly onto the 14 piano keys.
     for (int k = 0; k < kWhite; ++k) {
-        const bool lit = (k == active_k1 || k == active_k2 || (!is_se && k == active_k3));
-        const Col wc = lit ? Col{184, 246, 220, 255} : Col{252, 254, 252, 255};
+        const int b0 = (k * kSpectrumBands) / kWhite;
+        const int b1 = std::min(kSpectrumBands - 1, b0 + 1);
+        const float energy = std::max(bars[b0], bars[b1]);
+        const bool lit = is_playing && (energy > 0.38f);
+        const Col wc = lit ? lerp_col({218, 252, 236, 255}, {148, 236, 204, 255},
+                                      std::min(1.0f, (energy - 0.38f) * 1.8f))
+                           : Col{252, 254, 252, 255};
         ui_fill_round_rect(r, start_x + k * key_w, ky, key_w - 1, kh, 2, wc);
         if (lit) ui_fill(r, start_x + k * key_w, ky + kh - 3, key_w - 1, 2, {74, 198, 152, 255});
     }
@@ -213,17 +245,17 @@ void draw_lcd_and_piano(SDL_Renderer *r, int dx, int dy, int dw, const std::stri
     }
 }
 
-void draw_transport_bar(SDL_Renderer *r, int dx, int dy, int dw, bool is_playing, float anim_t,
+void draw_transport_bar(SDL_Renderer *r, int dx, int dy, int dw, bool is_playing, float progress,
                         const char *filter_label) {
     SoftText &st = soft_text();
     const int py = dy + 144;
     const int bar_x = dx + 13;
     const int bar_w = dw - 26;
 
-    // Soft rounded aqua progress groove
+    // Soft rounded aqua progress groove (synced to real track position when available)
     ui_fill_round_rect(r, bar_x, py, bar_w, 5, 2, {164, 190, 200, 225});
     if (is_playing) {
-        const float p = std::fmod(anim_t * 0.08f, 1.0f);
+        const float p = std::max(0.0f, std::min(1.0f, progress));
         const int fill_w = std::max(8, static_cast<int>(p * (bar_w - 2)));
         ui_fill_round_rect(r, bar_x + 1, py + 1, fill_w, 3, 1, {68, 198, 152, 255});
         ui_fill_circle(r, bar_x + fill_w, py + 2, 4, {255, 255, 255, 250});
@@ -342,6 +374,100 @@ std::vector<const MuseumEntry *> MusicPlayerState::filtered_items(const Museum &
     return out;
 }
 
+void audio_spectrum_set_active(bool active) {
+    g_spectrum_force_active.store(active, std::memory_order_relaxed);
+    if (active) g_spectrum_ttl.store(30, std::memory_order_relaxed);
+}
+
+void audio_spectrum_reset() {
+    for (int i = 0; i < kSpectrumBands; ++i) {
+        g_spectrum_raw[i].store(0.0f, std::memory_order_relaxed);
+    }
+}
+
+void audio_spectrum_read(float out_bars[kSpectrumBands]) {
+    g_spectrum_ttl.store(30, std::memory_order_relaxed);
+    for (int i = 0; i < kSpectrumBands; ++i) {
+        out_bars[i] = g_spectrum_raw[i].load(std::memory_order_relaxed);
+    }
+}
+
+void audio_spectrum_feed_pcm(const std::int16_t *samples, int frame_count, int channels, int sample_rate) {
+    if (samples == nullptr || frame_count <= 0 || channels <= 0 || sample_rate <= 0) return;
+
+    if (!g_spectrum_force_active.load(std::memory_order_relaxed)) {
+        const int ttl = g_spectrum_ttl.load(std::memory_order_relaxed);
+        if (ttl <= 0) return;
+        g_spectrum_ttl.store(ttl - 1, std::memory_order_relaxed);
+    }
+
+    // Recompute Goertzel coefficients only if sample rate ever changes.
+    static int cached_sr = 0;
+    static float coeff[kSpectrumBands]{};
+    if (cached_sr != sample_rate) {
+        for (int b = 0; b < kSpectrumBands; ++b) {
+            const float omega = (2.0f * kPi * kBandFreqs[b]) / static_cast<float>(sample_rate);
+            coeff[b] = 2.0f * std::cos(omega);
+        }
+        cached_sr = sample_rate;
+    }
+
+    const int slice_n = std::min(frame_count, kSliceLen);
+    if (slice_n < 32) return;
+    const float *win = get_hann_window();
+    const bool full_win = (slice_n == kSliceLen);
+
+    // Inspect up to 2 slices per callback so short piano transients inside a 2048-frame buffer aren't missed.
+    const int num_slices = (frame_count >= kSliceLen * 2) ? 2 : 1;
+    float band_peak[kSpectrumBands]{};
+
+    for (int s = 0; s < num_slices; ++s) {
+        const int offset = (num_slices == 2 && s == 1) ? (frame_count - slice_n) : 0;
+        float mono[kSliceLen];
+        float rms_acc = 0.0f;
+        for (int i = 0; i < slice_n; ++i) {
+            const std::int16_t *fp = samples + (offset + i) * channels;
+            float m = static_cast<float>(fp[0]);
+            if (channels >= 2) m = 0.5f * (m + static_cast<float>(fp[1]));
+            m *= (1.0f / 32768.0f);
+            rms_acc += m * m;
+            const float w = full_win ? win[i]
+                                     : 0.5f * (1.0f - std::cos((2.0f * kPi * static_cast<float>(i)) /
+                                                               static_cast<float>(slice_n - 1)));
+            mono[i] = m * w;
+        }
+        if (rms_acc < 1e-7f) continue;
+
+        const float norm = 2.0f / static_cast<float>(slice_n);
+        for (int b = 0; b < kSpectrumBands; ++b) {
+            const float c = coeff[b];
+            float q0 = 0.0f;
+            float q1 = 0.0f;
+            float q2 = 0.0f;
+            for (int i = 0; i < slice_n; ++i) {
+                q0 = c * q1 - q2 + mono[i];
+                q2 = q1;
+                q1 = q0;
+            }
+            const float pwr = std::max(0.0f, q1 * q1 + q2 * q2 - c * q1 * q2);
+            const float mag = std::sqrt(pwr) * norm * kBandGain[b];
+            if (mag > band_peak[b]) band_peak[b] = mag;
+        }
+    }
+
+    for (int b = 0; b < kSpectrumBands; ++b) {
+        const float mag = band_peak[b];
+        float lvl = 0.0f;
+        if (mag > 1e-5f) {
+            // Musical dB curve: quiet piano decay (~-46 dB) to bright chords (~-4 dB).
+            const float db = 20.0f * std::log10(mag + 1e-6f);
+            lvl = std::max(0.0f, std::min(1.0f, (db + 48.0f) / 44.0f));
+        }
+        g_spectrum_raw[b].store(lvl, std::memory_order_relaxed);
+    }
+    g_spectrum_feed_count.fetch_add(1, std::memory_order_relaxed);
+}
+
 void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEngine &vn, MusicPlayerState &state,
                                float elapsed, bool sora_sky) {
     SoftText &st = soft_text();
@@ -350,6 +476,52 @@ void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEn
     std::uint32_t elapsed_sec = 0;
     if (is_playing && state.play_start_ms > 0) {
         elapsed_sec = (SDL_GetTicks() - state.play_start_ms) / 1000u;
+    }
+
+    // Smooth live spectrum bars: instant attack on new notes, gentle decay on silence/release.
+    static float s_smooth[kSpectrumBands]{};
+    static float s_last_elapsed = -1.0f;
+    float dt = (s_last_elapsed >= 0.0f) ? (elapsed - s_last_elapsed) : 0.016f;
+    s_last_elapsed = elapsed;
+    dt = std::max(0.001f, std::min(0.1f, dt));
+
+    float live[kSpectrumBands]{};
+    if (is_playing) {
+        audio_spectrum_read(live);
+    } else {
+        audio_spectrum_read(live);  // keeps TTL primed cleanly while clearing decay
+        std::memset(live, 0, sizeof live);
+    }
+    const float decay = std::exp(-dt * 9.5f);
+    const float attack = 1.0f - std::exp(-dt * 32.0f);
+    for (int i = 0; i < kSpectrumBands; ++i) {
+        const float target = live[i];
+        if (target >= s_smooth[i]) {
+            s_smooth[i] += (target - s_smooth[i]) * attack;
+        } else {
+            s_smooth[i] = target + (s_smooth[i] - target) * decay;
+            if (s_smooth[i] < 0.01f) s_smooth[i] = 0.0f;
+        }
+    }
+
+    // Compute real transport progress when SDL2_mixer exposes duration/position (2.6+).
+    float progress = 0.0f;
+    if (is_playing) {
+#if defined(SDL_MIXER_VERSION_ATLEAST) && SDL_MIXER_VERSION_ATLEAST(2, 6, 0)
+        if (!state.active_is_se && Mix_PlayingMusic() != 0) {
+            const double dur = Mix_MusicDuration(nullptr);
+            const double pos = Mix_GetMusicPosition(nullptr);
+            if (dur > 0.1 && pos >= 0.0) {
+                progress = static_cast<float>(std::fmod(pos, dur) / dur);
+            } else {
+                progress = std::fmod(static_cast<float>(elapsed_sec) / 120.0f, 1.0f);
+            }
+        } else {
+            progress = std::fmod(static_cast<float>(SDL_GetTicks() - state.play_start_ms) / 3000.0f, 1.0f);
+        }
+#else
+        progress = std::fmod(static_cast<float>(elapsed_sec) / 120.0f, 1.0f);
+#endif
     }
 
     draw_landscape(r, elapsed, is_playing, sora_sky);
@@ -382,8 +554,8 @@ void render_music_player_2000s(SDL_Renderer *r, const Museum &museum, const VnEn
     const std::string lcd_title = !playing_name.empty()
                                       ? playing_name
                                       : (!items.empty() ? items[static_cast<std::size_t>(state.sel)]->name : "");
-    draw_lcd_and_piano(r, dx, dy, dw, lcd_title, is_playing, state.active_is_se, elapsed_sec, elapsed);
-    draw_transport_bar(r, dx, dy, dw, is_playing, elapsed, state.filter_label());
+    draw_lcd_and_piano(r, dx, dy, dw, lcd_title, is_playing, state.active_is_se, elapsed_sec, s_smooth);
+    draw_transport_bar(r, dx, dy, dw, is_playing, progress, state.filter_label());
 
     // Right: Frosted ivory-glass Playlist
     draw_playlist(r, 270, 52, 192, 188, items, state, playing_name, museum, elapsed);

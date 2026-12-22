@@ -1,8 +1,8 @@
 name: Build & Release
 
-# Builds PSP EBOOT.PBP, native Windows LuminousRabbit.exe, and the Sora Summer
-# GUI converter (LuminousRabbitSetup.exe). ZERO copyrighted game files are ever
-# built, bundled, or uploaded — players supply their own legal PC copy.
+# Builds PSP EBOOT.PBP, Linux AppImage, native Windows LuminousRabbit.exe, and
+# the Sora Summer GUI converter (LuminousRabbitSetup.exe). ZERO copyrighted game
+# files are ever built, bundled, or uploaded — players supply their own legal PC copy.
 
 on:
   push:
@@ -104,9 +104,38 @@ jobs:
           name: windows-bundle
           path: dist_win
 
+  linux-appimage:
+    name: Linux (AppImage)
+    # Oldest supported runner so the AppImage works on glibc >= 2.35 distros.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install SDL2 & AppImage build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl file libglib2.0-0 \
+            libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev libsdl2-mixer-dev
+
+      - name: Build LuminousRabbit-x86_64.AppImage
+        run: |
+          chmod +x packaging/appimage/build.sh
+          APPIMAGE_EXTRACT_AND_RUN=1 packaging/appimage/build.sh out/appimage
+
+      - name: Smoke-test AppImage
+        run: |
+          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousRabbit-x86_64.AppImage --version
+          APPIMAGE_EXTRACT_AND_RUN=1 out/appimage/LuminousRabbit-x86_64.AppImage --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: out/appimage/LuminousRabbit-x86_64.AppImage
+
   release:
     name: Package & Release
-    needs: [psp, windows-build]
+    needs: [psp, windows-build, linux-appimage]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -120,6 +149,11 @@ jobs:
         with:
           name: windows-bundle
           path: bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-appimage
+          path: appimage
 
       - name: Zip Windows + PSP bundle (engine only, zero game assets)
         run: |
@@ -140,3 +174,4 @@ jobs:
           files: |
             bundle/EBOOT.PBP
             LuminousRabbit-Windows-and-PSP.zip
+            appimage/LuminousRabbit-x86_64.AppImage
