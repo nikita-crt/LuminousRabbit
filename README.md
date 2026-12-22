@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/luminous-rabbit.png" alt="Luminous Rabbit provisional logo" width="240">
+<img src="docs/assets/luminous-rabbit.png" alt="Luminous Rabbit logo" width="220">
 
 # Luminous Rabbit
 
@@ -20,7 +20,7 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/ni
 >
 > *Yosuga no Sora* is an adult visual novel (**18+ / NSFW**) that contains sexually explicit scenes and **sensitive themes** (including incestuous relationships, grief/loss, and mature dramatic situations).
 >
-> **This repository contains ZERO copyrighted, NSFW, or explicit game content** — only original engine code, asset conversion tools, documentation, open-source embedded fonts, and the provisional Luminous Rabbit logo. You must supply your own legally obtained PC copy to build and run it.
+> **This repository contains ZERO copyrighted, NSFW, or explicit game content** — only original engine code, asset conversion tools, documentation, open-source embedded fonts, and the original Luminous Rabbit logo. You must supply your own legally obtained PC copy to build and run it.
 
 ## Overview
 
@@ -132,7 +132,7 @@ cmake --build build
 - [x] KAG script compiler & full VN runtime (backgrounds, sprites, transitions, branching, choices, 36 saves w/ thumbnails)
 - [x] Audio playback (BGM, SFX, ambient loops, **all 17,555 voice lines**) & opening movie player
 - [x] Soft late-2000s anime VN UI (`SDL2_ttf`), 2 themes, original config options, remappable controls & 13 modern VN features
-- [ ] Replace provisional logo with the author's hand-drawn artwork
+- [x] Replace provisional logo with the author's hand-drawn artwork
 - [ ] Publish `v1.0.0` release on GitHub (`EBOOT.PBP` only, zero game assets)
 
 ## Credits

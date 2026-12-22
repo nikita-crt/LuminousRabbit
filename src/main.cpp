@@ -1280,7 +1280,7 @@ int main(int, char **) {
                 SDL_Rect dst{315, 73, 120, 120};
                 SDL_RenderCopy(renderer, logo, nullptr, &dst);
             }
-            st.draw_center(375, 217, "provisional logo", t.muted, 10, lr::FontKind::Body);
+            st.draw_center(375, 217, "by nikita-crt", t.muted, 10, lr::FontKind::Body);
 
             draw_footer(renderer, "D-Pad: Move    Confirm: Open    START: Museum", kVersion);
         } else if (screen == Screen::SaveLoad) {
