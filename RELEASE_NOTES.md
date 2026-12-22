@@ -1,5 +1,17 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.5
+
+Update your `EBOOT.PBP` via **Update PSP** in the Setup app. If you haven't overwritten `data/char/`, `data/bg/`, and `data/.sprites_composited_v1` from `v1.9.3` yet, do that once too so giant uncomposited face patches are fixed.
+
+### Fixed
+
+- **Off-screen right-edge sprites (e.g., Sora at `x=400` in `00_a004`):** PC 800px horizontal offsets are now softly scaled and clamped to the PSP stage so characters never get pushed halfway off the screen.
+- **Simultaneous characters overlapping at center:** when two or more characters appear together with default `x=0`, they now auto-spread symmetrically side-by-side (`148` / `332` for two, evenly spaced for three+).
+- **Jumping back to center on expression change:** replacing an existing character sprite with `x=0` / `y=0` now preserves their previous stage position.
+
+---
+
 ## v1.9.4
 
 Update your `EBOOT.PBP` via **Update PSP** in the Setup app (saves and settings are kept intact).

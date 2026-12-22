@@ -910,8 +910,12 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
     const std::string slot_key = char_slot_key(key);
     for (CharSlot &slot : chars_) {
         if (char_slot_key(slot.file) == slot_key) {
+            // Preserve existing stage position when an expression swap passes x=0 / y=0.
+            const int eff_x = (x == 0 && slot.x != 0) ? slot.x : x;
+            const int eff_y = (y == 0 && slot.y != 0) ? slot.y : y;
             if (slot.texture != nullptr) SDL_DestroyTexture(slot.texture);
-            slot = CharSlot{key, tex, x, y, w, h, bottom_pad, order, fade_t, x, y, x, y, -1.f, 0.5f, false};
+            slot = CharSlot{key, tex, eff_x, eff_y, w, h, bottom_pad, order, fade_t, eff_x, eff_y, eff_x, eff_y, -1.f,
+                            0.5f, false};
             std::sort(chars_.begin(), chars_.end(),
                       [](const CharSlot &a, const CharSlot &b) { return a.order < b.order; });
             return;
@@ -1893,6 +1897,15 @@ void VnEngine::render(float elapsed, bool paused) {
     }
 
     if (!blackout_) {
+        // Count active sprites and check if multiple characters share x=0 (stacked at center).
+        int active_count = 0;
+        bool all_centered = true;
+        for (const CharSlot &s : chars_) {
+            if (s.texture == nullptr) continue;
+            ++active_count;
+            if (std::abs(s.x) > 20) all_centered = false;
+        }
+        int visible_idx = 0;
         const float char_fade_dur = 0.24f * effects_speed_mul(textbox_prefs_.effects_speed);
         for (std::size_t i = 0; i < chars_.size();) {
             CharSlot &slot = chars_[i];
@@ -1924,10 +1937,29 @@ void VnEngine::render(float elapsed, bool paused) {
                 }
             }
             SDL_SetTextureAlphaMod(slot.texture, alpha);
-            const int cx = kScreenW / 2 + slot.x * kScreenW / 800 + cam_dx / 2;
+            int cx = kScreenW / 2;
+            if (active_count >= 2 && all_centered) {
+                // Auto-distribute simultaneous sprites cleanly side-by-side instead of overlapping!
+                if (active_count == 2) {
+                    cx = (visible_idx == 0) ? 148 : 332;
+                } else {
+                    const int span = 296;
+                    cx = (kScreenW - span) / 2 + (span * visible_idx) / std::max(1, active_count - 1);
+                }
+            } else {
+                // Softly scale & clamp PC 800px offsets so extreme values (e.g. x=400) never clip off-screen.
+                const int clamped_x = std::max(-320, std::min(320, slot.x));
+                cx = kScreenW / 2 + (clamped_x * 145) / 320;
+            }
+            // Extra safety guard for wide sprites near the left/right edges when 2+ characters share the stage.
+            if (active_count >= 2) {
+                cx = std::max(96, std::min(kScreenW - 96, cx));
+            }
+            cx += cam_dx / 2;
             const int dst_y = kScreenH - slot.h + slot.bottom_pad + slot.y * kScreenH / 600 + cam_dy / 2;
             SDL_Rect dst{cx - slot.w / 2, dst_y, slot.w, slot.h};
             SDL_RenderCopy(renderer_, slot.texture, nullptr, &dst);
+            ++visible_idx;
             ++i;
         }
     }
