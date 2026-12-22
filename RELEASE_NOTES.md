@@ -1,5 +1,17 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.6
+
+Use **Update PSP** or **Check & Fix -> Auto-Fix** in the Setup app — no more manual file copying!
+
+### Added
+
+- **1-click sprite & CG sync (`Check & Fix`):** automatically detects old uncomposited sprites (missing `.sprites_composited_v1`) and either syncs fixed `char/` + `bg/` from your local `psp_data/` cache in seconds, or rebuilds the 411 diff sprites + 59 Event CGs directly from your selected PC game folder (`--recomposite`).
+- **1-click fast movie sync (`Check & Fix`):** automatically copies ready-made `movies/{sphere,yosuga}/video.lrmv` from your local `psp_data/` cache (or packs legacy `frames/*.jpg` into `video.lrmv`).
+- **Guided update prompt:** after **Update PSP** finishes updating `EBOOT.PBP`, it checks for pending sprite/movie upgrades and offers to open **Check & Fix** right away.
+
+---
+
 ## v1.9.5
 
 Update your `EBOOT.PBP` via **Update PSP** in the Setup app. If you haven't overwritten `data/char/`, `data/bg/`, and `data/.sprites_composited_v1` from `v1.9.3` yet, do that once too so giant uncomposited face patches are fixed.

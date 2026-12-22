@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.5"
+APP_VERSION = "1.9.6"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -478,7 +478,51 @@ def _psp_root_for(target_dir: Path) -> Optional[Path]:
     return None
 
 
-def diagnose_install(raw_out_dir: Path) -> dict:
+def _find_local_psp_data_cache(exclude_data_dir: Path) -> Optional[Path]:
+    """Locate an already-converted local psp_data/ folder for fast 1-click PSP syncing."""
+    candidates = [
+        Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work/psp_data"),
+        Path.home() / "LuminousRabbit-work" / "psp_data",
+        Path.home() / "Desktop" / "LuminousRabbit" / "data",
+        Path.home() / "LuminousRabbit" / "data",
+        Path.home() / "Documents" / "LuminousRabbit" / "data",
+    ]
+    try:
+        excl = exclude_data_dir.resolve()
+    except OSError:
+        excl = exclude_data_dir
+    for cand in candidates:
+        try:
+            if not cand.is_dir() or cand.resolve() == excl:
+                continue
+            if (cand / ".sprites_composited_v1").is_file() or (cand / "movies" / "yosuga" / "video.lrmv").is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _copy_dir_files(
+    src_dir: Path,
+    dst_dir: Path,
+    label: str,
+    progress: Optional[Callable[[float, str], None]] = None,
+    p_start: float = 0.0,
+    p_end: float = 1.0,
+) -> int:
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    files = [p for p in sorted(src_dir.iterdir()) if p.is_file()]
+    total = max(1, len(files))
+    copied = 0
+    for idx, src_f in enumerate(files):
+        shutil.copy2(src_f, dst_dir / src_f.name)
+        copied += 1
+        if progress and (idx % 20 == 0 or idx + 1 == total):
+            progress(p_start + (p_end - p_start) * ((idx + 1) / total), f"Copying {label}: {idx + 1:,}/{total:,}")
+    return copied
+
+
+def diagnose_install(raw_out_dir: Path, pc_game_dir: Optional[Path] = None) -> dict:
     """Inspect a PSP (or PC) Luminous Rabbit folder and collect findings + auto-fixes.
 
     Returns {'target': Path, 'is_psp': bool, 'items': list[dict], 'auto_fix_count': int, 'needs_convert': bool}.
@@ -487,6 +531,14 @@ def diagnose_install(raw_out_dir: Path) -> dict:
     target, is_psp = resolve_install_target(raw_out_dir)
     psp_root = _psp_root_for(target) if is_psp else None
     data_dir = target / "data"
+    local_cache = _find_local_psp_data_cache(data_dir)
+    has_pc_xp3 = (
+        pc_game_dir is not None
+        and pc_game_dir.is_dir()
+        and (pc_game_dir / "data.xp3").is_file()
+        and (pc_game_dir / "char.xp3").is_file()
+        and (pc_game_dir / "event.xp3").is_file()
+    )
     items: list[dict] = []
     needs_convert = False
 
@@ -589,9 +641,19 @@ def diagnose_install(raw_out_dir: Path) -> dict:
         yosuga_dir = inspect_data / "movies" / "yosuga"
         yosuga_meta = yosuga_dir / "meta.txt"
         yosuga_lrmv = yosuga_dir / "video.lrmv"
-        if yosuga_lrmv.is_file() and yosuga_lrmv.stat().st_size > 100_000:
+        sphere_lrmv = inspect_data / "movies" / "sphere" / "video.lrmv"
+        cache_has_lrmv = local_cache is not None and (local_cache / "movies" / "yosuga" / "video.lrmv").is_file()
+        if yosuga_lrmv.is_file() and yosuga_lrmv.stat().st_size > 100_000 and sphere_lrmv.is_file():
             sz_mb = yosuga_lrmv.stat().st_size / (1024 * 1024)
-            add("ok", "Opening movie (LRMV)", f"Fast PSP video.lrmv ready ({sz_mb:.1f} MB)")
+            add("ok", "Opening movies (LRMV)", f"Fast PSP video.lrmv ready ({sz_mb:.1f} MB)")
+        elif cache_has_lrmv and local_cache is not None:
+            add(
+                "fixable",
+                "Fast opening movies (LRMV)",
+                f"Copy ready video.lrmv files from {local_cache / 'movies'} in 1 click!",
+                fix="copy_movies_cache",
+                src=local_cache / "movies",
+            )
         elif yosuga_meta.is_file():
             mov_n = _count_files(yosuga_dir / "frames", (".jpg",))
             if mov_n > 0:
@@ -605,11 +667,27 @@ def diagnose_install(raw_out_dir: Path) -> dict:
         if (inspect_data / "char").is_dir():
             if comp_marker.is_file():
                 add("ok", "Sprite compositing", "All diff-patch faces & Event CGs properly composited")
+            elif local_cache is not None and (local_cache / ".sprites_composited_v1").is_file():
+                add(
+                    "fixable",
+                    "Old uncomposited sprites",
+                    f"Sync fixed char/, bg/ & marker from {local_cache} in 1 click (fixes giant faces!)",
+                    fix="sync_sprites_cache",
+                    src=local_cache,
+                )
+            elif has_pc_xp3 and pc_game_dir is not None:
+                add(
+                    "fixable",
+                    "Old uncomposited sprites",
+                    "Rebuild 411 diff-patch sprites + 59 Event CGs directly from your PC game folder!",
+                    fix="recomposite_sprites",
+                    src=pc_game_dir,
+                )
             else:
                 add(
                     "warn",
                     "Old uncomposited sprites",
-                    "Re-run 'Convert & Prepare' (with your PC game folder) or build_psp_data.py --recomposite to fix giant zoomed-in faces!",
+                    "Select your PC game folder in field 1 and click Re-Scan to auto-fix giant zoomed-in faces!",
                 )
 
     auto_fix_count = sum(1 for it in items if it["status"] == "fixable")
@@ -726,6 +804,59 @@ def repair_install(
             shutil.rmtree(voice_src, ignore_errors=True)
             actions.append(f"Packed {cnt:,} voices ({sz / (1024 * 1024):.0f} MB) into voice.pak")
             log(f"Packed {cnt:,} voices -> {pak_dst} (removed old loose voice/ folder)")
+        elif fix == "sync_sprites_cache" and src is not None and src.is_dir():
+            dst_data = target / "data"
+            log(f"Syncing fixed char/ and bg/ sprites from {src} -> {dst_data}...")
+            n_ch = _copy_dir_files(src / "char", dst_data / "char", "char/", progress, 0.05, 0.60)
+            n_bg = _copy_dir_files(src / "bg", dst_data / "bg", "bg/", progress, 0.60, 0.90)
+            marker = src / ".sprites_composited_v1"
+            if marker.is_file():
+                shutil.copy2(marker, dst_data / ".sprites_composited_v1")
+            actions.append(f"Synced {n_ch:,} fixed sprites + {n_bg:,} CGs/BGs & marker")
+            log(f"Synced {n_ch:,} char + {n_bg:,} bg -> {dst_data}")
+        elif fix == "recomposite_sprites" and src is not None and src.is_dir():
+            ensure_tools_on_path()
+            import build_psp_data
+            import tempfile
+
+            log(f"Recompositing 411 diff sprites + 59 Event CGs from {src}...")
+            if progress:
+                progress(0.1, "Rebuilding fixed sprites & Event CGs...")
+            with tempfile.TemporaryDirectory(prefix="lr_recomp_") as td:
+                work_dir = Path(td)
+                rc = build_psp_data.run_build(
+                    game_dir=src,
+                    work_dir=work_dir,
+                    out_dir=target / "data",
+                    recomposite=True,
+                    progress_cb=lambda lbl, cur, tot: progress(
+                        0.1 + 0.85 * (cur / max(1, tot)), f"Fixing {lbl}: {cur:,}/{tot:,}"
+                    ) if progress else None,
+                )
+            if rc != 0:
+                raise RuntimeError("Sprite recompositing failed — check the log for details.")
+            actions.append("Recomposited all diff-patch sprites & Event CGs in data/")
+            log("Recompositing complete!")
+        elif fix == "copy_movies_cache" and src is not None and src.is_dir():
+            dst_movies = target / "data" / "movies"
+            dst_movies.mkdir(parents=True, exist_ok=True)
+            copied_mv = []
+            for name in ("sphere", "yosuga"):
+                msrc = src / name
+                if not msrc.is_dir():
+                    continue
+                mdst = dst_movies / name
+                mdst.mkdir(parents=True, exist_ok=True)
+                for fname in ("video.lrmv", "audio.ogg", "meta.txt"):
+                    fsrc = msrc / fname
+                    if fsrc.is_file():
+                        if progress:
+                            progress(0.4 if name == "sphere" else 0.75, f"Copying {name}/{fname}...")
+                        shutil.copy2(fsrc, mdst / fname)
+                if (msrc / "video.lrmv").is_file():
+                    copied_mv.append(f"{name}/video.lrmv")
+            actions.append(f"Copied fast PSP movies: {', '.join(copied_mv)}")
+            log(f"Copied fast LRMV movies -> {dst_movies}")
 
     if progress:
         progress(1.0, "Repair complete!")
@@ -1414,7 +1545,9 @@ def launch_gui() -> int:
         def render_report() -> None:
             for w in list_frame.winfo_children():
                 w.destroy()
-            rep = diagnose_install(Path(out_var.get().strip()))
+            pc_raw = game_var.get().strip()
+            pc_path = Path(pc_raw) if pc_raw else None
+            rep = diagnose_install(Path(out_var.get().strip()), pc_game_dir=pc_path)
             state["report"] = rep
             out_var.set(str(rep["target"]))
             lbl_target.configure(text=f"Target: {rep['target']}  ({'PSP layout' if rep['is_psp'] else 'PC folder'})")
@@ -1524,15 +1657,30 @@ def launch_gui() -> int:
         def worker() -> None:
             try:
                 tag, eboot_path = update_psp_eboot(resolved, set_progress, append_log)
-                root.after(0, lambda: (
-                    busy.__setitem__("running", False),
-                    btn_update_psp.configure(state="normal", text="Update PSP"),
-                    btn_go.configure(state="normal"),
-                    messagebox.showinfo(
-                        "PSP Updated!",
-                        f"Updated to {tag}!\n\n{eboot_path}\n\nSafely eject your PSP before unplugging USB.",
-                    ),
-                ))
+                pc_raw = game_var.get().strip()
+                pc_path = Path(pc_raw) if pc_raw else None
+                post_rep = diagnose_install(resolved, pc_game_dir=pc_path)
+                n_auto = post_rep["auto_fix_count"]
+
+                def _after_update() -> None:
+                    busy.__setitem__("running", False)
+                    btn_update_psp.configure(state="normal", text="Update PSP")
+                    btn_go.configure(state="normal")
+                    if n_auto > 0:
+                        if messagebox.askyesno(
+                            "PSP Updated — Sync Assets?",
+                            f"EBOOT.PBP updated to {tag}!\n\n"
+                            f"I also found {n_auto} data upgrade(s) (fixed sprites / fast LRMV movies) "
+                            "that I can install automatically right now.\n\nOpen Check & Fix to apply them?",
+                        ):
+                            open_troubleshooter()
+                    else:
+                        messagebox.showinfo(
+                            "PSP Updated!",
+                            f"Updated to {tag}!\n\n{eboot_path}\n\nSafely eject your PSP before unplugging USB.",
+                        )
+
+                root.after(0, _after_update)
             except Exception as exc:
                 err_msg = str(exc)
                 root.after(0, lambda m=err_msg: (
