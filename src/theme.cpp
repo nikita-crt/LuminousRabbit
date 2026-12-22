@@ -209,6 +209,49 @@ const char *box_size_name(BoxSizeId id) {
     }
 }
 
+const char *display_font_name(DisplayFontId id) {
+    switch (id) {
+    case DisplayFontId::OpenSans: return "Open Sans";
+    case DisplayFontId::VeraSerif: return "Vera Serif";
+    case DisplayFontId::SoftLight: return "Soft Light";
+    case DisplayFontId::SoftItalic: return "Soft Italic";
+    default: return "Open Sans";
+    }
+}
+
+FontKind display_font_kind(DisplayFontId id) {
+    switch (id) {
+    case DisplayFontId::VeraSerif: return FontKind::Title;
+    case DisplayFontId::SoftLight: return FontKind::Light;
+    case DisplayFontId::SoftItalic: return FontKind::Italic;
+    case DisplayFontId::OpenSans:
+    default: return FontKind::Body;
+    }
+}
+
+float effects_speed_mul(int level) {
+    static const float kMul[] = {1.85f, 1.35f, 1.0f, 0.7f, 0.42f};
+    const int idx = std::max(0, std::min(4, level - 1));
+    return kMul[idx];
+}
+
+float text_speed_cps(int level) {
+    static const float kCps[] = {18.f, 34.f, 58.f, 96.f, 0.f};  // 0 = instant
+    const int idx = std::max(0, std::min(4, level - 1));
+    return kCps[idx];
+}
+
+float auto_mode_delay_sec(int level) {
+    static const float kSec[] = {0.f, 4.6f, 3.2f, 2.1f, 1.2f};  // 0 = off
+    const int idx = std::max(0, std::min(4, level));
+    return kSec[idx];
+}
+
+DisplayFontId step_display_font(DisplayFontId current, int delta) {
+    const int n = static_cast<int>(DisplayFontId::Count);
+    return static_cast<DisplayFontId>((static_cast<int>(current) + delta + n) % n);
+}
+
 int step_box_opacity(int current, int delta) {
     static const int kSteps[] = {25, 45, 65, 85, 100};
     constexpr int kCount = static_cast<int>(sizeof(kSteps) / sizeof(kSteps[0]));
@@ -297,6 +340,12 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "box_opacity=" << box.opacity_pct << '\n';
     out << "box_color=" << static_cast<int>(box.color) << '\n';
     out << "box_size=" << static_cast<int>(box.size) << '\n';
+    out << "screen_effects=" << (box.screen_effects ? 1 : 0) << '\n';
+    out << "effects_speed=" << box.effects_speed << '\n';
+    out << "text_speed=" << box.text_speed << '\n';
+    out << "auto_speed=" << box.auto_speed << '\n';
+    out << "display_font=" << static_cast<int>(box.display_font) << '\n';
+    out << "color_text=" << (box.color_text ? 1 : 0) << '\n';
 }
 
 void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg, bool &clock_333,
@@ -321,6 +370,19 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
         } else if (line.rfind("box_size=", 0) == 0) {
             const int v = std::atoi(line.c_str() + 9);
             if (v >= 0 && v < static_cast<int>(BoxSizeId::Count)) box.size = static_cast<BoxSizeId>(v);
+        } else if (line.rfind("screen_effects=", 0) == 0) {
+            box.screen_effects = (std::atoi(line.c_str() + 15) != 0);
+        } else if (line.rfind("effects_speed=", 0) == 0) {
+            box.effects_speed = std::max(1, std::min(5, std::atoi(line.c_str() + 14)));
+        } else if (line.rfind("text_speed=", 0) == 0) {
+            box.text_speed = std::max(1, std::min(5, std::atoi(line.c_str() + 11)));
+        } else if (line.rfind("auto_speed=", 0) == 0) {
+            box.auto_speed = std::max(0, std::min(4, std::atoi(line.c_str() + 11)));
+        } else if (line.rfind("display_font=", 0) == 0) {
+            const int v = std::atoi(line.c_str() + 13);
+            if (v >= 0 && v < static_cast<int>(DisplayFontId::Count)) box.display_font = static_cast<DisplayFontId>(v);
+        } else if (line.rfind("color_text=", 0) == 0) {
+            box.color_text = (std::atoi(line.c_str() + 11) != 0);
         }
     }
 }

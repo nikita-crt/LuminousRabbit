@@ -82,6 +82,8 @@ public:
     void move_choice(int delta);
     void toggle_backlog();
     void scroll_backlog(int delta);
+    void toggle_auto_mode() { auto_mode_ = !auto_mode_; }
+    [[nodiscard]] bool auto_mode() const { return auto_mode_; }
     void toggle_ui() { ui_hidden_ = !ui_hidden_; }
     void step_scenario(int delta);
     void render(float elapsed);
@@ -161,6 +163,10 @@ private:
     bool flash_active_{};
 
     float last_elapsed_{};
+    float line_start_elapsed_{-1.f};
+    float line_done_elapsed_{-1.f};
+    bool line_fully_shown_{true};
+    bool auto_mode_{};
     std::vector<CharSlot> chars_;
 
     bool audio_ready_{};
@@ -173,7 +179,8 @@ private:
 // Shared styled VN dialogue box helper (used by both gameplay and Settings live preview).
 void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPrefs &prefs,
                          const std::string &speaker, const std::string &text, float elapsed,
-                         bool show_advance_prompt = true, bool is_end_msg = false);
+                         bool show_advance_prompt = true, bool is_end_msg = false,
+                         std::size_t visible_chars = static_cast<std::size_t>(-1));
 
 // Shared bitmap text helper (defined in vn_engine.cpp).
 std::string to_ascii_safe(const std::string &utf8);

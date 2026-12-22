@@ -81,10 +81,26 @@ enum class BoxSizeId {
     Count = 3,
 };
 
+enum class DisplayFontId {
+    OpenSans = 0,
+    VeraSerif = 1,
+    SoftLight = 2,
+    SoftItalic = 3,
+    Count = 4,
+};
+
 struct TextBoxPrefs {
-    int opacity_pct{85};  // 25, 45, 65, 85, 100
+    int opacity_pct{85};       // 25, 45, 65, 85, 100
     BoxColorId color{BoxColorId::ThemeAuto};
     BoxSizeId size{BoxSizeId::Normal};
+
+    // Original Yosuga no Sora config options
+    bool screen_effects{true}; // enables BG crossfades, sprite fade-ins, and @Flash
+    int effects_speed{3};      // 1 (slow) .. 5 (fast), default 3 (1.0x)
+    int text_speed{4};         // 1 (slow) .. 5 (instant), default 4 (fast)
+    int auto_speed{0};         // 0 (off), 1 (slow) .. 4 (fast)
+    DisplayFontId display_font{DisplayFontId::OpenSans};
+    bool color_text{true};     // subtle per-character dialogue tinting
 };
 
 struct TextBoxPalette {
@@ -104,9 +120,15 @@ ThemeId next_theme(ThemeId id);
 
 const char *box_color_name(BoxColorId id);
 const char *box_size_name(BoxSizeId id);
+const char *display_font_name(DisplayFontId id);
+FontKind display_font_kind(DisplayFontId id);
+float effects_speed_mul(int level);
+float text_speed_cps(int level);      // 0 = instant
+float auto_mode_delay_sec(int level); // 0 = off
 int step_box_opacity(int current, int delta);
 BoxColorId step_box_color(BoxColorId current, int delta);
 BoxSizeId step_box_size(BoxSizeId current, int delta);
+DisplayFontId step_display_font(DisplayFontId current, int delta);
 TextBoxPalette resolve_textbox_palette(const UiTheme &theme, const TextBoxPrefs &prefs);
 
 void draw_theme_background(SDL_Renderer *r, const UiTheme &theme, const std::vector<StarPoint> &stars, float time,

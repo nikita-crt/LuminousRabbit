@@ -67,9 +67,27 @@ TTF_Font *SoftText::get_font(int size, FontKind kind) {
     auto it = fonts_.find(key);
     if (it != fonts_.end()) return it->second;
 
-    const void *mem = (kind == FontKind::Title) ? static_cast<const void *>(kSoftTitleFontData)
-                                                : static_cast<const void *>(kSoftBodyFontData);
-    const int mem_sz = static_cast<int>((kind == FontKind::Title) ? kSoftTitleFontSize : kSoftBodyFontSize);
+    const void *mem = nullptr;
+    int mem_sz = 0;
+    switch (kind) {
+    case FontKind::Title:
+        mem = kSoftTitleFontData;
+        mem_sz = static_cast<int>(kSoftTitleFontSize);
+        break;
+    case FontKind::Light:
+        mem = kSoftLightFontData;
+        mem_sz = static_cast<int>(kSoftLightFontSize);
+        break;
+    case FontKind::Italic:
+        mem = kSoftItalicFontData;
+        mem_sz = static_cast<int>(kSoftItalicFontSize);
+        break;
+    case FontKind::Body:
+    default:
+        mem = kSoftBodyFontData;
+        mem_sz = static_cast<int>(kSoftBodyFontSize);
+        break;
+    }
     SDL_RWops *rw = SDL_RWFromConstMem(mem, mem_sz);
     if (rw == nullptr) return nullptr;
     TTF_Font *font = TTF_OpenFontRW(rw, 1, size);

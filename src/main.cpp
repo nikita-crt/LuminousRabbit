@@ -29,7 +29,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.5.1";
+constexpr const char *kVersion = "0.6.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -214,6 +214,76 @@ void draw_button(SDL_Renderer *r, int x, int y, int w, int h, const char *label,
         lr::ui_draw_diamond(r, x + 16, y + h / 2, 3, t.btn_stripe_idle);
     }
     lr::soft_text().draw(x + 28, y + (h - 15) / 2, label, label_c, 12, lr::FontKind::Body);
+}
+
+void draw_slider_row(SDL_Renderer *r, int x, int y, int w, int h, const char *label, const char *left_tag,
+                     const char *right_tag, int value, int min_v, int max_v, bool selected, Color accent) {
+    const auto &t = *g_theme;
+    lr::SoftText &st = lr::soft_text();
+    const Color bg = selected ? t.btn_sel_bg : t.btn_bg;
+    const Color outer = selected ? (t.light_ui ? Color{255, 255, 255, 235} : accent) : t.btn_border_idle;
+    const Color inner = selected ? Color{255, 255, 255, 100} : t.panel_inner;
+    const Color txt_c = selected ? Color{255, 255, 255, 255} : t.text;
+    const Color muted_c = selected ? Color{226, 236, 255, 255} : t.muted;
+
+    lr::ui_draw_double_card(r, x, y, w, h, 9, bg, outer, inner, t.panel_shadow);
+    if (selected) {
+        lr::ui_draw_ribbon_bow(r, x + 14, y + h / 2, Color{255, 255, 255, 225},
+                               t.light_ui ? Color{198, 222, 255, 255} : t.gold);
+    } else {
+        lr::ui_draw_diamond(r, x + 14, y + h / 2, 2, t.btn_stripe_idle);
+    }
+    st.draw(x + 25, y + (h - 14) / 2, label, txt_c, 11, lr::FontKind::Body);
+
+    // Rounded slider track on the right half
+    const int lx = x + w - 186;
+    const int track_x = x + w - 146;
+    const int track_w = 96;
+    const int track_y = y + h / 2 - 2;
+    const int rx = track_x + track_w + 8;
+
+    st.draw(lx, y + (h - 11) / 2, left_tag, muted_c, 9, lr::FontKind::Body);
+    lr::ui_fill_round_rect(r, track_x, track_y, track_w, 5, 2,
+                           selected ? Color{255, 255, 255, 92} : t.divider);
+    const float frac = (max_v > min_v) ? static_cast<float>(value - min_v) / static_cast<float>(max_v - min_v) : 0.f;
+    const int knob_x = track_x + static_cast<int>(frac * static_cast<float>(track_w));
+    lr::ui_fill_round_rect(r, track_x, track_y, std::max(4, knob_x - track_x), 5, 2,
+                           selected ? Color{255, 255, 255, 228} : accent);
+    lr::ui_fill_circle(r, knob_x, track_y + 2, 5, selected ? Color{255, 255, 255, 255} : t.panel_bg);
+    lr::ui_fill_circle(r, knob_x, track_y + 2, 3, selected ? accent : accent);
+    st.draw(rx, y + (h - 11) / 2, right_tag, muted_c, 9, lr::FontKind::Body);
+}
+
+void draw_toggle_row(SDL_Renderer *r, int x, int y, int w, int h, const char *label, bool checked, bool selected,
+                     Color accent) {
+    const auto &t = *g_theme;
+    lr::SoftText &st = lr::soft_text();
+    const Color bg = selected ? t.btn_sel_bg : t.btn_bg;
+    const Color outer = selected ? (t.light_ui ? Color{255, 255, 255, 235} : accent) : t.btn_border_idle;
+    const Color inner = selected ? Color{255, 255, 255, 100} : t.panel_inner;
+    const Color txt_c = selected ? Color{255, 255, 255, 255} : t.text;
+
+    lr::ui_draw_double_card(r, x, y, w, h, 9, bg, outer, inner, t.panel_shadow);
+    if (selected) {
+        lr::ui_draw_ribbon_bow(r, x + 14, y + h / 2, Color{255, 255, 255, 225},
+                               t.light_ui ? Color{198, 222, 255, 255} : t.gold);
+    } else {
+        lr::ui_draw_diamond(r, x + 14, y + h / 2, 2, t.btn_stripe_idle);
+    }
+    st.draw(x + 25, y + (h - 14) / 2, label, txt_c, 11, lr::FontKind::Body);
+
+    // Cute rounded checkbox + On/Off pill on the right
+    const int cb_x = x + w - 58;
+    const int cb_y = y + (h - 12) / 2;
+    lr::ui_fill_round_rect(r, cb_x, cb_y, 12, 12, 4,
+                           checked ? (selected ? Color{255, 255, 255, 245} : accent) : Color{255, 255, 255, 120});
+    lr::ui_stroke_round_rect(r, cb_x, cb_y, 12, 12, 4, selected ? Color{255, 255, 255, 235} : accent);
+    if (checked) {
+        lr::ui_draw_diamond(r, cb_x + 6, cb_y + 6, 3,
+                            selected ? (t.light_ui ? Color{52, 98, 188, 255} : t.panel_bg)
+                                     : Color{255, 255, 255, 255});
+    }
+    st.draw(cb_x + 18, y + (h - 14) / 2, checked ? "On" : "Off", txt_c, 11, lr::FontKind::Body);
 }
 
 void draw_room_card(SDL_Renderer *r, int x, int y, int w, int h, const RoomInfo &room, bool selected) {
@@ -436,6 +506,7 @@ int main(int, char **) {
     int museum_sel = 0;
     int setting_sel = 0;
     int box_sel = 0;
+    int box_scroll = 0;
 
     std::uint32_t prev_buttons = 0;
     const std::uint32_t start_ticks = SDL_GetTicks();
@@ -507,6 +578,7 @@ int main(int, char **) {
                 if (pressed & kBtnAccept) vn.advance();
                 if (pressed & kBtnTriangle) vn.toggle_ui();
                 if (pressed & kBtnSquare) vn.toggle_backlog();
+                if (pressed & kBtnStart) vn.toggle_auto_mode();
                 if (pressed & kBtnL) vn.step_scenario(-1);
                 if (pressed & kBtnR) vn.step_scenario(1);
                 if (pressed & kBtnBack) {
@@ -626,20 +698,31 @@ int main(int, char **) {
                     lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
                 } else if (setting_sel == 3 && (pressed & kBtnAccept)) {
                     box_sel = 0;
+                    box_scroll = 0;
                     screen = Screen::TextBoxSettings;
                 }
             }
             if (pressed & kBtnBack) screen = Screen::Main;
         } else if (screen == Screen::TextBoxSettings) {
-            if (pressed & kBtnUp) box_sel = (box_sel + 2) % 3;
-            if (pressed & kBtnDown) box_sel = (box_sel + 1) % 3;
+            constexpr int kBoxRows = 9;
+            if (pressed & kBtnUp) box_sel = (box_sel + kBoxRows - 1) % kBoxRows;
+            if (pressed & kBtnDown) box_sel = (box_sel + 1) % kBoxRows;
             int delta = 0;
             if (pressed & kBtnLeft) delta = -1;
             else if (pressed & (kBtnRight | kBtnAccept)) delta = 1;
             if (delta != 0) {
-                if (box_sel == 0) box_prefs.opacity_pct = lr::step_box_opacity(box_prefs.opacity_pct, delta);
-                else if (box_sel == 1) box_prefs.color = lr::step_box_color(box_prefs.color, delta);
-                else if (box_sel == 2) box_prefs.size = lr::step_box_size(box_prefs.size, delta);
+                switch (box_sel) {
+                case 0: box_prefs.screen_effects = !box_prefs.screen_effects; break;
+                case 1: box_prefs.effects_speed = std::max(1, std::min(5, box_prefs.effects_speed + delta)); break;
+                case 2: box_prefs.opacity_pct = lr::step_box_opacity(box_prefs.opacity_pct, delta); break;
+                case 3: box_prefs.text_speed = std::max(1, std::min(5, box_prefs.text_speed + delta)); break;
+                case 4: box_prefs.auto_speed = std::max(0, std::min(4, box_prefs.auto_speed + delta)); break;
+                case 5: box_prefs.display_font = lr::step_display_font(box_prefs.display_font, delta); break;
+                case 6: box_prefs.color_text = !box_prefs.color_text; break;
+                case 7: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
+                case 8: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
+                default: break;
+                }
                 vn.set_textbox_prefs(box_prefs);
                 lr::save_ui_prefs(data_dir, theme_id, animate_bg, clock_333, box_prefs);
             }
@@ -678,7 +761,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 12, "Luminous Rabbit");
-            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.5.1",
+            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.6.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -777,8 +860,8 @@ int main(int, char **) {
             draw_button(renderer, 24, 126, 338, 30, theme_buf, setting_sel == 2, t.gold);
 
             char box_summary[64];
-            std::snprintf(box_summary, sizeof box_summary, "Text Box Style:  %d%%  ·  %s",
-                          box_prefs.opacity_pct, lr::box_size_name(box_prefs.size));
+            std::snprintf(box_summary, sizeof box_summary, "VN & Text Box Options  (%d%% · %s)",
+                          box_prefs.opacity_pct, lr::display_font_name(box_prefs.display_font));
             draw_button(renderer, 24, 162, 338, 30, box_summary, setting_sel == 3, t.mint);
 
             // Soft theme swatch preview card
@@ -806,26 +889,76 @@ int main(int, char **) {
 
             draw_footer(renderer, "D-Pad: Select    X / Left / Right: Change    O: Back");
         } else if (screen == Screen::TextBoxSettings) {
-            draw_title(24, 8, "Text Box Style");
-            lr::ui_fill_round_rect(renderer, 344, 11, 112, 18, 9, t.footer_bg);
-            st.draw_center(400, 13, "< / >: Change   O: Back", t.footer_text, 9, lr::FontKind::Body);
+            draw_title(22, 6, "VN & Text Box Options");
+            lr::ui_fill_round_rect(renderer, 334, 10, 126, 18, 9, t.footer_bg);
+            st.draw_center(397, 12, "Up/Dn · </> · O: Back", t.footer_text, 9, lr::FontKind::Body);
 
-            char op_buf[64];
-            std::snprintf(op_buf, sizeof op_buf, "Opacity:  <  %d%%  >", box_prefs.opacity_pct);
-            draw_button(renderer, 24, 38, 432, 26, op_buf, box_sel == 0, t.accent);
+            constexpr int kTotalRows = 9;
+            constexpr int kVisRows = 4;
+            lr::clamp_scroll(box_sel, box_scroll, kTotalRows, kVisRows);
 
-            char col_buf[64];
-            std::snprintf(col_buf, sizeof col_buf, "Color:  <  %s  >", lr::box_color_name(box_prefs.color));
-            draw_button(renderer, 24, 70, 432, 26, col_buf, box_sel == 1, t.lavender);
+            for (int v = 0; v < kVisRows; ++v) {
+                const int idx = box_scroll + v;
+                if (idx >= kTotalRows) break;
+                const int ry = 35 + v * 26;
+                const bool sel = (idx == box_sel);
+                char buf[72];
+                switch (idx) {
+                case 0:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Screen Effects", box_prefs.screen_effects, sel,
+                                    t.accent);
+                    break;
+                case 1:
+                    draw_slider_row(renderer, 22, ry, 428, 22, "Effects Speed", "Slow", "Fast",
+                                    box_prefs.effects_speed, 1, 5, sel, t.lavender);
+                    break;
+                case 2: {
+                    int op_idx = 3;
+                    static const int kOps[] = {25, 45, 65, 85, 100};
+                    for (int k = 0; k < 5; ++k) if (box_prefs.opacity_pct <= kOps[k]) { op_idx = k; break; }
+                    draw_slider_row(renderer, 22, ry, 428, 22, "Text Box Opacity", "Light", "Dark", op_idx, 0, 4, sel,
+                                    t.accent);
+                    break;
+                }
+                case 3:
+                    draw_slider_row(renderer, 22, ry, 428, 22, "Text Display Speed", "Slow", "Fast",
+                                    box_prefs.text_speed, 1, 5, sel, t.gold);
+                    break;
+                case 4:
+                    draw_slider_row(renderer, 22, ry, 428, 22, "Auto Mode Speed", "Off", "Fast",
+                                    box_prefs.auto_speed, 0, 4, sel, t.mint);
+                    break;
+                case 5:
+                    std::snprintf(buf, sizeof buf, "Display Font:  <  %s  >",
+                                  lr::display_font_name(box_prefs.display_font));
+                    draw_button(renderer, 22, ry, 428, 22, buf, sel, t.lavender);
+                    break;
+                case 6:
+                    draw_toggle_row(renderer, 22, ry, 428, 22, "Color Text", box_prefs.color_text, sel, t.gold);
+                    break;
+                case 7:
+                    std::snprintf(buf, sizeof buf, "Box Color:  <  %s  >", lr::box_color_name(box_prefs.color));
+                    draw_button(renderer, 22, ry, 428, 22, buf, sel, t.accent);
+                    break;
+                case 8:
+                    std::snprintf(buf, sizeof buf, "Box Size:  <  %s  >", lr::box_size_name(box_prefs.size));
+                    draw_button(renderer, 22, ry, 428, 22, buf, sel, t.mint);
+                    break;
+                default:
+                    break;
+                }
+            }
+            draw_scrollbar(renderer, 456, 36, kVisRows * 26 - 6, kTotalRows, box_scroll, kVisRows);
 
-            char sz_buf[64];
-            std::snprintf(sz_buf, sizeof sz_buf, "Size:  <  %s  >", lr::box_size_name(box_prefs.size));
-            draw_button(renderer, 24, 102, 432, 26, sz_buf, box_sel == 2, t.gold);
-
-            // Live dialogue box preview over the current sky backdrop!
-            lr::draw_styled_textbox(
-                renderer, t, box_prefs, "Sora",
-                "A quiet summer breeze drifted past the window... Can you read this easily?", elapsed, true, false);
+            // Live Text Sample preview using selected font, color text, opacity, box color & size!
+            const std::string sample = "A quiet summer breeze drifted past the window... Can you read this easily?";
+            const float sample_cps = lr::text_speed_cps(box_prefs.text_speed);
+            std::size_t vis_sample = sample.size();
+            if (box_sel == 3 && sample_cps > 0.f) {
+                const float cycle = std::fmod(elapsed, sample.size() / sample_cps + 1.2f);
+                vis_sample = static_cast<std::size_t>(cycle * sample_cps);
+            }
+            lr::draw_styled_textbox(renderer, t, box_prefs, "Sora", sample, elapsed, true, false, vis_sample);
         }
 
         SDL_RenderPresent(renderer);

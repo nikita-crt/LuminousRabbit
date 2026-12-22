@@ -296,10 +296,12 @@ bool VnEngine::has_save_file() const {
 }
 
 void VnEngine::trigger_flash(const std::string &color_str, int duration_ms) {
+    if (!textbox_prefs_.screen_effects) return;
     SDL_Color col{255, 255, 255, 255};
     parse_color_name(color_str, col);
     flash_color_ = col;
-    flash_dur_ = std::max(0.15f, std::min(1.5f, static_cast<float>(duration_ms) / 1000.f));
+    const float mul = effects_speed_mul(textbox_prefs_.effects_speed);
+    flash_dur_ = std::max(0.10f, std::min(2.0f, static_cast<float>(duration_ms) / 1000.f * mul));
     flash_start_ = last_elapsed_;
     flash_active_ = true;
 }
@@ -310,7 +312,7 @@ void VnEngine::set_bg(const std::string &name, bool allow_fade) {
     if (key == bg_name_ && (bg_texture_ != nullptr || bg_is_solid_)) return;
 
     auto start_bg_fade = [&]() {
-        if (!allow_fade) {
+        if (!allow_fade || !textbox_prefs_.screen_effects) {
             clear_prev_bg();
             return;
         }
@@ -320,7 +322,7 @@ void VnEngine::set_bg(const std::string &name, bool allow_fade) {
         prev_bg_is_solid_ = bg_is_solid_;
         bg_texture_ = nullptr;
         bg_fade_start_ = last_elapsed_;
-        bg_fade_dur_ = 0.38f;
+        bg_fade_dur_ = 0.38f * effects_speed_mul(textbox_prefs_.effects_speed);
         bg_fade_active_ = true;
     };
 
@@ -361,7 +363,7 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
     if (tex == nullptr) return;
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
 
-    const float fade_t = allow_fade ? last_elapsed_ : -1.f;
+    const float fade_t = (allow_fade && textbox_prefs_.screen_effects) ? last_elapsed_ : -1.f;
     const std::string prefix = key.substr(0, std::min<std::size_t>(4, key.size()));
     for (CharSlot &slot : chars_) {
         if (slot.file.rfind(prefix, 0) == 0) {
@@ -545,6 +547,9 @@ void VnEngine::run_until_pause() {
                 speaker_ = to_ascii_safe(str(ins.args[0]));
                 line_ = to_ascii_safe(str(ins.args[2]));
                 push_backlog(speaker_, line_);
+                line_start_elapsed_ = last_elapsed_;
+                line_done_elapsed_ = -1.f;
+                line_fully_shown_ = (text_speed_cps(textbox_prefs_.text_speed) <= 0.f);
                 waiting_ = true;
             }
             break;
@@ -675,6 +680,11 @@ void VnEngine::advance() {
         step_scenario(1);
         return;
     }
+    if (waiting_ && !line_fully_shown_) {
+        line_fully_shown_ = true;
+        line_done_elapsed_ = last_elapsed_;
+        return;
+    }
     waiting_ = false;
     run_until_pause();
     save_progress();
@@ -782,11 +792,35 @@ void VnEngine::render_backlog() const {
     }
 }
 
+namespace {
+Rgba character_dialogue_color(const std::string &speaker, bool dark_bg, Rgba fallback) {
+    if (speaker.empty()) return fallback;
+    const std::string s = lower_str(speaker);
+    if (s.find("sora") != std::string::npos)
+        return dark_bg ? Rgba{222, 228, 255, 255} : Rgba{64, 72, 138, 255};
+    if (s.find("nao") != std::string::npos)
+        return dark_bg ? Rgba{194, 228, 255, 255} : Rgba{36, 98, 158, 255};
+    if (s.find("akira") != std::string::npos)
+        return dark_bg ? Rgba{255, 222, 186, 255} : Rgba{152, 88, 32, 255};
+    if (s.find("kazuha") != std::string::npos)
+        return dark_bg ? Rgba{232, 206, 255, 255} : Rgba{108, 60, 148, 255};
+    if (s.find("motoka") != std::string::npos)
+        return dark_bg ? Rgba{204, 242, 212, 255} : Rgba{42, 118, 74, 255};
+    if (s.find("ryouhei") != std::string::npos)
+        return dark_bg ? Rgba{200, 218, 236, 255} : Rgba{56, 82, 112, 255};
+    if (s.find("yahiro") != std::string::npos)
+        return dark_bg ? Rgba{248, 204, 212, 255} : Rgba{142, 54, 78, 255};
+    return fallback;
+}
+}  // namespace
+
 void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPrefs &prefs,
                          const std::string &speaker, const std::string &text, float elapsed,
-                         bool show_advance_prompt, bool is_end_msg) {
+                         bool show_advance_prompt, bool is_end_msg, std::size_t visible_chars) {
     SoftText &st = soft_text();
     const TextBoxPalette pal = resolve_textbox_palette(theme, prefs);
+    const FontKind body_kind = display_font_kind(prefs.display_font);
+    const Rgba line_color = prefs.color_text ? character_dialogue_color(speaker, pal.dark_bg, pal.text) : pal.text;
 
     int bw = 456, bh = 80, font_sz = 12, line_h = 16, max_lines = 4;
     if (prefs.size == BoxSizeId::Compact) {
@@ -820,26 +854,30 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
         ui_fill_round_rect(r, bx + 10, by - 20, sw, 22, 10, pal.speaker_bg);
         ui_stroke_round_rect(r, bx + 10, by - 20, sw, 22, 10, pal.outer);
         ui_draw_diamond(r, bx + 22, by - 9, 3, pal.ribbon);
-        st.draw(bx + 30, by - 16, speaker, pal.speaker_text, sp_sz, FontKind::Title);
+        st.draw(bx + 30, by - 16, speaker, prefs.color_text ? line_color : pal.speaker_text, sp_sz, FontKind::Title);
     }
 
     const int pad_x = 18;
     const int pad_y = (prefs.size == BoxSizeId::Compact) ? 10 : 12;
     if (is_end_msg) {
         st.draw_shadow(bx + pad_x, by + pad_y + 2, "End of converted scenario.", pal.text,
-                       soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, font_sz, FontKind::Body);
+                       soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, font_sz, body_kind);
         st.draw_shadow(bx + pad_x, by + pad_y + line_h + 4, "Press X for next scene, or O to return home.",
                        pal.speaker_text, soft_shadow ? txt_shadow : Rgba{0, 0, 0, 0}, std::max(10, font_sz - 1),
-                       FontKind::Body);
+                       body_kind);
     } else {
-        const auto lines = st.wrap_px(text, bw - pad_x * 2, font_sz, FontKind::Body);
+        const auto lines = st.wrap_px(text, bw - pad_x * 2, font_sz, body_kind);
+        std::size_t budget = visible_chars;
         for (int i = 0; i < static_cast<int>(lines.size()) && i < max_lines; ++i) {
+            if (budget == 0) break;
+            const std::string &full_line = lines[static_cast<std::size_t>(i)];
+            const std::string shown = (budget >= full_line.size()) ? full_line : full_line.substr(0, budget);
+            if (budget < full_line.size()) budget = 0;
+            else budget -= full_line.size();
             if (soft_shadow) {
-                st.draw_shadow(bx + pad_x, by + pad_y + i * line_h, lines[static_cast<std::size_t>(i)], pal.text,
-                               txt_shadow, font_sz, FontKind::Body);
+                st.draw_shadow(bx + pad_x, by + pad_y + i * line_h, shown, line_color, txt_shadow, font_sz, body_kind);
             } else {
-                st.draw(bx + pad_x, by + pad_y + i * line_h, lines[static_cast<std::size_t>(i)], pal.text, font_sz,
-                        FontKind::Body);
+                st.draw(bx + pad_x, by + pad_y + i * line_h, shown, line_color, font_sz, body_kind);
             }
         }
     }
@@ -882,11 +920,12 @@ void VnEngine::render(float elapsed) {
     }
 
     if (!blackout_) {
+        const float char_fade_dur = 0.24f * effects_speed_mul(textbox_prefs_.effects_speed);
         for (const CharSlot &slot : chars_) {
             if (slot.texture == nullptr) continue;
             std::uint8_t alpha = 255;
-            if (slot.fade_start >= 0.f) {
-                const float ct = (elapsed - slot.fade_start) / 0.24f;
+            if (textbox_prefs_.screen_effects && slot.fade_start >= 0.f) {
+                const float ct = (elapsed - slot.fade_start) / std::max(0.06f, char_fade_dur);
                 if (ct < 1.f) alpha = static_cast<std::uint8_t>(std::max(0.f, ct) * 255.f);
             }
             SDL_SetTextureAlphaMod(slot.texture, alpha);
@@ -919,21 +958,52 @@ void VnEngine::render(float elapsed) {
 
     if (ui_hidden_) return;
 
+    // Compute typewriter visible character count & Auto Mode progression.
+    std::size_t vis_chars = line_.size();
+    const float cps = text_speed_cps(textbox_prefs_.text_speed);
+    if (waiting_ && !line_fully_shown_ && cps > 0.f) {
+        if (line_start_elapsed_ < 0.f) line_start_elapsed_ = elapsed;
+        const float dt = std::max(0.f, elapsed - line_start_elapsed_);
+        const std::size_t calc = static_cast<std::size_t>(dt * cps);
+        if (calc >= line_.size()) {
+            line_fully_shown_ = true;
+            line_done_elapsed_ = elapsed;
+            vis_chars = line_.size();
+        } else {
+            vis_chars = calc;
+        }
+    } else if (waiting_ && line_fully_shown_ && line_done_elapsed_ < 0.f) {
+        line_done_elapsed_ = elapsed;
+    }
+
+    const float auto_delay = auto_mode_delay_sec(textbox_prefs_.auto_speed);
+    if (auto_mode_ && auto_delay > 0.f && waiting_ && line_fully_shown_ && !choosing_ && !backlog_open_) {
+        if (elapsed - line_done_elapsed_ >= auto_delay) {
+            waiting_ = false;
+            run_until_pause();
+            save_progress();
+        }
+    }
+
     // Soft customizable late-2000s anime VN / lolita lace dialogue window
     const UiTheme &theme = (active_theme_ != nullptr) ? *active_theme_
                                                       : get_theme(light_theme_ ? ThemeId::SoraSky8Bit
                                                                                : ThemeId::NightRabbit);
-    draw_styled_textbox(renderer_, theme, textbox_prefs_, speaker_, line_, elapsed, waiting_, ended_);
+    draw_styled_textbox(renderer_, theme, textbox_prefs_, speaker_, line_, elapsed, waiting_ && line_fully_shown_,
+                        ended_, vis_chars);
 
-    // Delicate top-right translucent pill: scenario + quick Log hint
+    // Delicate top-right translucent pill: scenario + AUTO + Log hint
     SoftText &st = soft_text();
     const TextBoxPalette pal = resolve_textbox_palette(theme, textbox_prefs_);
     const Rgba pill_bg = pal.dark_bg ? Rgba{18, 20, 44, 188} : Rgba{252, 253, 255, 206};
     const Rgba pill_out = pal.dark_bg ? Rgba{170, 168, 224, 145} : Rgba{120, 158, 224, 180};
     const Rgba muted_c = pal.dark_bg ? Rgba{188, 186, 220, 255} : Rgba{94, 110, 148, 255};
-    ui_fill_round_rect(renderer_, kScreenW - 134, 6, 124, 18, 9, pill_bg);
-    ui_stroke_round_rect(renderer_, kScreenW - 134, 6, 124, 18, 9, pill_out);
-    st.draw(kScreenW - 124, 9, current_scenario_, muted_c, 10, FontKind::Body);
+    const bool show_auto = (auto_mode_ && auto_delay > 0.f);
+    const int pw = show_auto ? 162 : 124;
+    ui_fill_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_bg);
+    ui_stroke_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_out);
+    st.draw(kScreenW - pw, 9, current_scenario_, muted_c, 10, FontKind::Body);
+    if (show_auto) st.draw(kScreenW - 86, 9, "Auto", pal.accent, 10, FontKind::Body);
     st.draw(kScreenW - 50, 9, "Log", pal.accent, 10, FontKind::Body);
 }
 

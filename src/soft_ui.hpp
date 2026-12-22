@@ -17,8 +17,10 @@ struct Rgba {
 };
 
 enum class FontKind {
-    Body = 0,   // Open Sans Regular (soft, airy reading)
-    Title = 1,  // Bitstream Vera Serif (delicate late-2000s VN heading)
+    Body = 0,    // Open Sans Regular (soft, airy reading)
+    Title = 1,   // Bitstream Vera Serif (delicate late-2000s VN heading)
+    Light = 2,   // Open Sans Light (ethereal, fragile)
+    Italic = 3,  // Open Sans Italic (melancholic, poetic)
 };
 
 struct TextCacheKey {
