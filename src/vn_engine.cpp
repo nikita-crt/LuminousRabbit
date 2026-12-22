@@ -1685,9 +1685,9 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
     }
 }
 
-void VnEngine::render(float elapsed) {
+void VnEngine::render(float elapsed, bool paused) {
     last_elapsed_ = elapsed;
-    tick_playtime(elapsed);
+    if (!paused) tick_playtime(elapsed);
 
     // Smooth camera pan offset
     int cam_dx = cam_to_x_, cam_dy = cam_to_y_;
@@ -1794,8 +1794,8 @@ void VnEngine::render(float elapsed) {
         return;
     }
 
-    // Fast-forward Skip Mode stepping
-    if (skip_mode_ && waiting_ && !choosing_ && !backlog_open_) {
+    // Fast-forward Skip Mode stepping (frozen when paused)
+    if (!paused && skip_mode_ && waiting_ && !choosing_ && !backlog_open_) {
         if (elapsed - last_skip_step_ >= 0.06f) {
             last_skip_step_ = elapsed;
             waiting_ = false;
@@ -1811,7 +1811,7 @@ void VnEngine::render(float elapsed) {
     if (textbox_prefs_.voice_sync && last_voice_dur_sec_ > 0.25f && !line_.empty() && cps > 0.f && !skip_mode_) {
         cps = std::max(14.f, static_cast<float>(line_.size()) / (last_voice_dur_sec_ * 0.90f));
     }
-    if (waiting_ && !line_fully_shown_ && cps > 0.f) {
+    if (!paused && waiting_ && !line_fully_shown_ && cps > 0.f) {
         if (line_start_elapsed_ < 0.f) line_start_elapsed_ = elapsed;
         const float dt = std::max(0.f, elapsed - line_start_elapsed_);
         const std::size_t calc = std::max<std::size_t>(1u, static_cast<std::size_t>(dt * cps));
@@ -1821,12 +1821,12 @@ void VnEngine::render(float elapsed) {
         } else {
             vis_chars = calc;
         }
-    } else if (waiting_ && line_fully_shown_ && line_done_elapsed_ < 0.f) {
+    } else if (!paused && waiting_ && line_fully_shown_ && line_done_elapsed_ < 0.f) {
         line_done_elapsed_ = elapsed;
     }
 
     const float auto_delay = auto_mode_delay_sec(textbox_prefs_.auto_speed);
-    if (auto_mode_ && auto_delay > 0.f && waiting_ && line_fully_shown_ && !choosing_ && !backlog_open_) {
+    if (!paused && auto_mode_ && auto_delay > 0.f && waiting_ && line_fully_shown_ && !choosing_ && !backlog_open_) {
         if (elapsed - line_done_elapsed_ >= auto_delay) {
             waiting_ = false;
             run_until_pause();

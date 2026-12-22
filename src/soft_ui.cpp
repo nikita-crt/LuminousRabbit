@@ -9,9 +9,9 @@ namespace lr {
 namespace {
 
 #ifdef __PSP__
-constexpr std::size_t kMaxCacheEntries = 56;
+constexpr std::size_t kMaxCacheEntries = 96;
 #else
-constexpr std::size_t kMaxCacheEntries = 140;
+constexpr std::size_t kMaxCacheEntries = 180;
 #endif
 
 void set_col(SDL_Renderer *r, Rgba c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
@@ -45,11 +45,25 @@ bool SoftText::init(SDL_Renderer *renderer) {
     return true;
 }
 
+void SoftText::begin_frame() {
+    ++frame_tick_;
+    // Safe point right after SDL_RenderPresent(): flush deferred texture frees so PSP GU
+    // never samples a destroyed glyph mid-frame.
+    for (SDL_Texture *tex : pending_destroy_) {
+        if (tex != nullptr) SDL_DestroyTexture(tex);
+    }
+    pending_destroy_.clear();
+}
+
 void SoftText::clear_cache() {
     for (auto &kv : cache_) {
         if (kv.second.tex != nullptr) SDL_DestroyTexture(kv.second.tex);
     }
     cache_.clear();
+    for (SDL_Texture *tex : pending_destroy_) {
+        if (tex != nullptr) SDL_DestroyTexture(tex);
+    }
+    pending_destroy_.clear();
 }
 
 void SoftText::set_gui_font(FontKind body_kind, int size_delta, bool apply_to_titles) {
@@ -127,15 +141,23 @@ const CachedGlyph *SoftText::get_cached(const std::string &text, int size, FontK
     if (!ready_ || renderer_ == nullptr || text.empty()) return nullptr;
     TextCacheKey key{text, size, kind, pack_rgba(col)};
     auto it = cache_.find(key);
-    if (it != cache_.end()) return &it->second;
+    if (it != cache_.end()) {
+        it->second.last_frame = frame_tick_;
+        return &it->second;
+    }
 
     if (cache_.size() >= kMaxCacheEntries) {
-        // Evict a slice instead of nuking the entire cache mid-frame (prevents text/name flicker).
-        const std::size_t drop = std::min<std::size_t>(16, cache_.size());
-        auto vit = cache_.begin();
-        for (std::size_t i = 0; i < drop && vit != cache_.end(); ++i) {
-            if (vit->second.tex != nullptr) SDL_DestroyTexture(vit->second.tex);
-            vit = cache_.erase(vit);
+        // Evict only truly stale (LRU, NOT drawn in current frame) glyphs and defer GPU free
+        // until the next begin_frame() — eliminates PSP GU mid-frame visual glitches!
+        std::size_t evicted = 0;
+        for (auto vit = cache_.begin(); vit != cache_.end() && evicted < 20u;) {
+            if (vit->second.last_frame < frame_tick_) {
+                if (vit->second.tex != nullptr) pending_destroy_.push_back(vit->second.tex);
+                vit = cache_.erase(vit);
+                ++evicted;
+            } else {
+                ++vit;
+            }
         }
     }
 
@@ -151,7 +173,7 @@ const CachedGlyph *SoftText::get_cached(const std::string &text, int size, FontK
     }
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
     if (col.a < 255) SDL_SetTextureAlphaMod(tex, col.a);
-    CachedGlyph g{tex, surf->w, surf->h};
+    CachedGlyph g{tex, surf->w, surf->h, frame_tick_};
     SDL_FreeSurface(surf);
     auto inserted = cache_.emplace(std::move(key), g);
     return &inserted.first->second;

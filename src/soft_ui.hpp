@@ -60,6 +60,7 @@ struct CachedGlyph {
     SDL_Texture *tex{};
     int w{};
     int h{};
+    std::uint32_t last_frame{};
 };
 
 class SoftText {
@@ -69,6 +70,7 @@ public:
 
     bool init(SDL_Renderer *renderer);
     void shutdown();
+    void begin_frame();
     void clear_cache();
     void set_gui_font(FontKind body_kind, int size_delta, bool apply_to_titles = false);
     [[nodiscard]] int gui_size_delta() const { return gui_size_delta_; }
@@ -100,8 +102,10 @@ private:
     FontKind gui_body_kind_{FontKind::Body};
     int gui_size_delta_{0};
     bool gui_apply_titles_{false};
+    std::uint32_t frame_tick_{1};
     std::map<std::pair<int, FontKind>, TTF_Font *> fonts_;
     std::map<TextCacheKey, CachedGlyph> cache_;
+    std::vector<SDL_Texture *> pending_destroy_;
 };
 
 // Shared global soft text instance owned by main() (available to Theme, MusicPlayer, and VnEngine).

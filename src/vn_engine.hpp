@@ -167,7 +167,7 @@ public:
     void release_vram();
     void restore_vram();
     void tick_playtime(float elapsed);
-    void render(float elapsed);
+    void render(float elapsed, bool paused = false);
 
     void save_progress() const;
     [[nodiscard]] bool load_progress(SaveState &out) const;

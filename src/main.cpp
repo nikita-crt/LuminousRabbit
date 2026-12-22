@@ -39,7 +39,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.8.1";
+constexpr const char *kVersion = "1.8.2";
 
 void make_dir_simple(const std::string &path) {
 #ifdef _WIN32
@@ -1533,8 +1533,9 @@ int main(int argc, char **argv) {
             if (pressed & act_back) screen = Screen::Settings;
         }
 
+        lr::soft_text().begin_frame();
         if (screen == Screen::Playing) {
-            vn.render(elapsed);
+            vn.render(elapsed, false);
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
@@ -1543,7 +1544,7 @@ int main(int argc, char **argv) {
         if (screen == Screen::PauseMenu) {
             const auto &t = *g_theme;
             lr::SoftText &st = lr::soft_text();
-            vn.render(elapsed);
+            vn.render(elapsed, true);
             lr::ui_fill(renderer, 0, 0, kScreenW, kScreenH, {14, 18, 38, 130});
             lr::ui_draw_double_card(renderer, 74, 18, 332, 236, 14, t.panel_bg, t.accent, t.panel_inner,
                                     t.panel_shadow);
@@ -1709,7 +1710,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.8.1",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.8.2",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
