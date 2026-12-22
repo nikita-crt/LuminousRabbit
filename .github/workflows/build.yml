@@ -28,8 +28,8 @@ jobs:
 
       - name: Configure & build EBOOT.PBP
         run: |
-          psp-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+          psp-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
           ls -lh build/EBOOT.PBP
 
       - uses: actions/upload-artifact@v4
