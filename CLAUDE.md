@@ -6,7 +6,7 @@ Motor homebrew y launcher nativo para **PSP / PPSSPP** (`EBOOT.PBP`) que lee los
 
 - **CERO contenido del juego o NSFW en el repositorio.** Ni `.xp3`, ni `.tlg`, ni `.ogg`, ni `.ks`, ni `.tjs`, ni capturas/textos de escenas explícitas o diálogos del juego. Todo archivo del juego va fuera del repo (en `/mnt/BIG_GAMES/YosugaNoSoraPSP-work`) y queda cubierto por `.gitignore`.
 - **Mantener el aviso 18+ / NSFW y contenido sensible** visible en `README.md`.
-- **Repo privado** (`santiagoarce-rgb/LuminousRabbit`) hasta que el usuario decida hacerlo público.
+- **Repo público** (`santiagoarce-rgb/LuminousRabbit`), con cero archivos del juego ni contenido NSFW.
 - **No tocar Ocean Crab, Cyborg Kitty, Spooky Cerberus ni Gay Unicorn.**
 - **Usar el HDD (`/mnt/BIG_GAMES`)** para `pspdev` y archivos de trabajo (el SSD `/` solo tiene ~8 GB libres).
 - Commits chicos, Conventional Commits.

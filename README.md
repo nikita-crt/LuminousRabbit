@@ -59,7 +59,7 @@ Run headless or interactively with PPSSPP (`PPSSPPHeadless` / `PPSSPPQt`) or cop
 
 - [x] Inspect PC KiriKiri 2 `.xp3` archives and plugin requirements
 - [x] Install `pspdev` toolchain on external HDD
-- [x] Initialize `LuminousRabbit` repository (private while in development)
+- [x] Initialize public `LuminousRabbit` repository (with 18+ / NSFW notice, zero game files)
 - [ ] First booting `EBOOT.PBP` launcher with provisional logo & Museum shell (PSP `480×272`)
 - [ ] XP3 extractor + TLG5/TLG6 decoder + patch override loader (`data.xp3` + `patch.xp3`)
 - [ ] KAG script compiler & minimal VN runtime (backgrounds, sprites, text box, choices, saves)
