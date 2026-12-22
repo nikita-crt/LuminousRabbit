@@ -1,8 +1,9 @@
-// Luminous Rabbit — PSP Launcher & Digital Museum shell (480x272)
+// Luminous Rabbit — PSP Launcher, VN Runtime & Live Digital Museum (480x272)
 // For Yosuga no Sora (PC, KiriKiri 2). Contains NO game assets.
 
 #include "font8x8.h"
 #include "logo_data.h"
+#include "museum.hpp"
 #include "vn_engine.hpp"
 
 #include <SDL2/SDL.h>
@@ -26,7 +27,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.2.0";
+constexpr const char *kVersion = "0.3.0";
 
 struct Color {
     std::uint8_t r, g, b, a;
@@ -39,6 +40,7 @@ constexpr Color kMuted{166, 178, 212, 255};
 constexpr Color kAccent{120, 198, 255, 255};
 constexpr Color kLavender{196, 152, 255, 255};
 constexpr Color kGold{255, 224, 130, 255};
+constexpr Color kMint{118, 226, 168, 255};
 constexpr Color kWarn{255, 132, 112, 255};
 
 enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings };
@@ -75,33 +77,17 @@ static const RoomInfo kRooms[] = {
     },
     {
         "Music & SFX",
-        "Local BGM & voice index",
+        "Live Ogg Vorbis player",
         {196, 152, 255, 255},
-        {
-            "Audio source on your PC copy:",
-            "  parts.xp3  ->  142 Ogg Vorbis tracks & SFX",
-            "  voice.xp3  ->  17,555 Ogg Vorbis voice lines",
-            "  patch.xp3  ->  1 Ogg track",
-            "",
-            "Status: awaiting local conversion to",
-            "  ms0:/PSP/GAME/LuminousRabbit/data/audio/",
-        },
-        7,
+        {},
+        0,
     },
     {
         "Gallery",
-        "Backgrounds, CGs & sprites",
+        "Local BG/CG & sprite viewer",
         {255, 224, 130, 255},
-        {
-            "Graphics source on your PC copy:",
-            "  parts.xp3  ->  1,264 TLG + 57 PNG (BG & UI)",
-            "  char.xp3   ->  1,745 TLG (character sprites)",
-            "  event.xp3  ->  228 TLG (event CGs)",
-            "  patch.xp3  ->  384 TLG (override art)",
-            "",
-            "Target: decoded & resized to 480x272 for PSP.",
-        },
-        7,
+        {},
+        0,
     },
     {
         "Scripts",
@@ -114,48 +100,35 @@ static const RoomInfo kRooms[] = {
             "  data.xp3   ->  307 .ks scripts, 46 .tjs",
             "  patch.xp3  ->  305 .ks scripts, 48 .tft fonts",
             "  plugins    ->  KAGParserEx, wuvorbis, extrans",
-            "",
-            "Next step: KAG compiler -> compact VM bytecode.",
         },
-        8,
+        6,
     },
     {
         "Stats",
-        "PC archive summary",
+        "Memory Stick & PC summary",
         {255, 168, 108, 255},
-        {
-            "Total PC install size: ~1.8 GB across 7 archives.",
-            "  voice.xp3        908.9 MB  (17,556 files)",
-            "  parts.xp3        315.2 MB  (1,515 files)",
-            "  win11fix_yns.xp3 284.3 MB  (2 AVI movies)",
-            "  char.xp3         130.5 MB  (1,811 files)",
-            "  event.xp3         73.0 MB  (308 files)",
-            "  patch.xp3         51.1 MB  (748 files)",
-            "  data.xp3           1.6 MB  (354 files)",
-        },
-        8,
+        {},
+        0,
     },
     {
         "Collection",
         "Your own scans & photos",
         {255, 136, 186, 255},
-        {
-            "Keep your own scans of the box, manual, or disc",
-            "inside:",
-            "  ms0:/PSP/GAME/LuminousRabbit/collection/",
-            "",
-            "No game files are ever bundled inside this EBOOT.",
-            "Everything stays local on your Memory Stick.",
-        },
-        6,
+        {},
+        0,
     },
 };
 
 constexpr int kRoomCount = static_cast<int>(sizeof(kRooms) / sizeof(kRooms[0]));
+constexpr int kRoomHistory = 0;
+constexpr int kRoomMusic = 1;
+constexpr int kRoomGallery = 2;
+constexpr int kRoomScripts = 3;
+constexpr int kRoomStats = 4;
+constexpr int kRoomCollection = 5;
 
 bool g_running = true;
 
-#ifdef __PSP__
 enum PspButton {
     kBtnUp = 1u << 0,
     kBtnDown = 1u << 1,
@@ -167,8 +140,10 @@ enum PspButton {
     kBtnTriangle = 1u << 7,
     kBtnL = 1u << 8,
     kBtnR = 1u << 9,
+    kBtnSquare = 1u << 10,
 };
 
+#ifdef __PSP__
 std::uint32_t read_psp_buttons() {
     SceCtrlData pad{};
     sceCtrlPeekBufferPositive(&pad, 1);
@@ -181,23 +156,12 @@ std::uint32_t read_psp_buttons() {
     if (pad.Buttons & PSP_CTRL_CIRCLE) mask |= kBtnBack;
     if (pad.Buttons & PSP_CTRL_START) mask |= kBtnStart;
     if (pad.Buttons & PSP_CTRL_TRIANGLE) mask |= kBtnTriangle;
+    if (pad.Buttons & PSP_CTRL_SQUARE) mask |= kBtnSquare;
     if (pad.Buttons & PSP_CTRL_LTRIGGER) mask |= kBtnL;
     if (pad.Buttons & PSP_CTRL_RTRIGGER) mask |= kBtnR;
     return mask;
 }
 #else
-enum PspButton {
-    kBtnUp = 1u << 0,
-    kBtnDown = 1u << 1,
-    kBtnLeft = 1u << 2,
-    kBtnRight = 1u << 3,
-    kBtnAccept = 1u << 4,
-    kBtnBack = 1u << 5,
-    kBtnStart = 1u << 6,
-    kBtnTriangle = 1u << 7,
-    kBtnL = 1u << 8,
-    kBtnR = 1u << 9,
-};
 std::uint32_t read_psp_buttons() { return 0; }
 #endif
 
@@ -212,6 +176,19 @@ std::string find_data_dir() {
         if (test) return path;
     }
     return "data";
+}
+
+std::string find_collection_dir(const std::string &data_dir) {
+    if (data_dir.size() >= 5 && data_dir.substr(data_dir.size() - 5) == "/data") {
+        return data_dir.substr(0, data_dir.size() - 5) + "/collection";
+    }
+    return "collection";
+}
+
+std::string truncate_str(const std::string &s, std::size_t max_len) {
+    if (s.size() <= max_len) return s;
+    if (max_len <= 2) return s.substr(0, max_len);
+    return s.substr(0, max_len - 2) + "..";
 }
 
 void set_color(SDL_Renderer *r, Color c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
@@ -256,7 +233,6 @@ void draw_text(SDL_Renderer *r, int x, int y, const char *text, Color c, int sca
 }
 
 void draw_background(SDL_Renderer *r, const std::vector<Star> &stars, float time, bool animate_stars) {
-    // Vertical twilight gradient.
     for (int y = 0; y < kScreenH; y += 2) {
         const float t = static_cast<float>(y) / static_cast<float>(kScreenH);
         const Color c{
@@ -291,6 +267,180 @@ void draw_room_card(SDL_Renderer *r, int x, int y, int w, int h, const RoomInfo 
     draw_text(r, x + 10, y + 30, room.subtitle, kMuted, 1);
 }
 
+void draw_fit_texture(SDL_Renderer *r, SDL_Texture *tex, int tw, int th, int bx, int by, int bw, int bh) {
+    if (tex == nullptr || tw <= 0 || th <= 0 || bw <= 0 || bh <= 0) return;
+    const float scale = std::min(static_cast<float>(bw) / static_cast<float>(tw),
+                                 static_cast<float>(bh) / static_cast<float>(th));
+    const int dw = std::max(1, static_cast<int>(tw * scale));
+    const int dh = std::max(1, static_cast<int>(th * scale));
+    SDL_Rect dst{bx + (bw - dw) / 2, by + (bh - dh) / 2, dw, dh};
+    SDL_RenderCopy(r, tex, nullptr, &dst);
+}
+
+void draw_scrollbar(SDL_Renderer *r, int x, int y, int h, int count, int scroll, int visible) {
+    if (count <= visible) return;
+    fill_rect(r, x, y, 3, h, {38, 48, 86, 200});
+    const int thumb_h = std::max(10, h * visible / count);
+    const int max_scroll = count - visible;
+    const int thumb_y = y + (h - thumb_h) * scroll / max_scroll;
+    fill_rect(r, x, thumb_y, 3, thumb_h, kAccent);
+}
+
+void render_music_room(SDL_Renderer *r, lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
+    const auto &items = museum.audio();
+    fill_rect(r, 22, 56, 436, 182, {16, 22, 46, 232});
+    stroke_rect(r, 22, 56, 436, 182, accent);
+
+    if (items.empty()) {
+        draw_text(r, 36, 92, "No local .ogg audio found in:", kMuted, 1);
+        draw_text(r, 36, 112, "  data/bgm/  or  data/se/", kGold, 1);
+        draw_text(r, 36, 140, "Run tools/build_psp_data.py to convert", kText, 1);
+        draw_text(r, 36, 158, "BGM and SFX from your own PC copy.", kText, 1);
+        return;
+    }
+
+    constexpr int kRows = 7;
+    lr::clamp_scroll(museum.audio_sel, museum.audio_scroll, static_cast<int>(items.size()), kRows);
+
+    // Top status bar inside panel
+    char hdr[64];
+    std::snprintf(hdr, sizeof hdr, "BGM: %zu   SE: %zu   (%d/%zu)", museum.bgm_count(), museum.se_count(),
+                  museum.audio_sel + 1, items.size());
+    draw_text(r, 34, 66, hdr, kMuted, 1);
+
+    const std::string playing = vn.is_audio_playing() ? vn.playing_label() : std::string();
+    const char *now_ptr = playing.empty() ? "stopped" : playing.c_str();
+    char now_buf[64];
+    std::snprintf(now_buf, sizeof now_buf, "Now: %s", truncate_str(now_ptr, 20).c_str());
+    draw_text(r, 260, 66, now_buf, playing.empty() ? kMuted : kMint, 1);
+    fill_rect(r, 30, 80, 420, 1, {62, 78, 126, 160});
+
+    for (int row = 0; row < kRows; ++row) {
+        const int idx = museum.audio_scroll + row;
+        if (idx >= static_cast<int>(items.size())) break;
+        const auto &item = items[static_cast<std::size_t>(idx)];
+        const bool sel = (idx == museum.audio_sel);
+        const bool active = (!playing.empty() && playing == item.name);
+        const int ry = 88 + row * 20;
+        if (sel) fill_rect(r, 30, ry - 2, 412, 16, {44, 56, 102, 235});
+        const char *tag = item.is_se ? "[SE ]" : "[BGM]";
+        draw_text(r, 36, ry + 2, tag, item.is_se ? kGold : kLavender, 1);
+        draw_text(r, 84, ry + 2, truncate_str(item.name, 34).c_str(), sel ? kText : kMuted, 1);
+        if (active) draw_text(r, 384, ry + 2, "PLAYING", kMint, 1);
+    }
+    draw_scrollbar(r, 448, 88, kRows * 20 - 4, static_cast<int>(items.size()), museum.audio_scroll, kRows);
+}
+
+void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items,
+                       int &sel, int &scroll, const char *mode_label, const char *empty_line1,
+                       const char *empty_line2, Color accent) {
+    fill_rect(r, 22, 56, 436, 182, {16, 22, 46, 232});
+    stroke_rect(r, 22, 56, 436, 182, accent);
+
+    if (items.empty()) {
+        draw_text(r, 36, 94, empty_line1, kMuted, 1);
+        draw_text(r, 36, 114, empty_line2, kGold, 1);
+        draw_text(r, 36, 144, "No game images are ever bundled in git.", kText, 1);
+        return;
+    }
+
+    constexpr int kRows = 7;
+    lr::clamp_scroll(sel, scroll, static_cast<int>(items.size()), kRows);
+
+    char hdr[64];
+    std::snprintf(hdr, sizeof hdr, "%s  (%d/%zu)", mode_label, sel + 1, items.size());
+    draw_text(r, 32, 65, hdr, accent, 1);
+    fill_rect(r, 30, 79, 156, 1, {62, 78, 126, 160});
+
+    for (int row = 0; row < kRows; ++row) {
+        const int idx = scroll + row;
+        if (idx >= static_cast<int>(items.size())) break;
+        const bool is_sel = (idx == sel);
+        const int ry = 87 + row * 20;
+        if (is_sel) fill_rect(r, 30, ry - 2, 150, 16, {44, 56, 102, 235});
+        draw_text(r, 36, ry + 2, truncate_str(items[static_cast<std::size_t>(idx)].name, 17).c_str(),
+                  is_sel ? kText : kMuted, 1);
+    }
+    draw_scrollbar(r, 183, 87, kRows * 20 - 4, static_cast<int>(items.size()), scroll, kRows);
+
+    // Right preview pane
+    constexpr int px = 196, py = 66, pw = 252, ph = 148;
+    fill_rect(r, px, py, pw, ph, {8, 10, 22, 240});
+    stroke_rect(r, px, py, pw, ph, {70, 86, 134, 180});
+
+    const auto &cur = items[static_cast<std::size_t>(sel)];
+    int tw = 0, th = 0;
+    SDL_Texture *tex = museum.get_preview(cur.path, tw, th);
+    if (tex != nullptr) {
+        draw_fit_texture(r, tex, tw, th, px + 2, py + 2, pw - 4, ph - 4);
+        char meta[64];
+        std::snprintf(meta, sizeof meta, "%s  %dx%d", truncate_str(cur.name, 18).c_str(), tw, th);
+        draw_text(r, px, py + ph + 6, meta, kMuted, 1);
+    } else {
+        draw_text(r, px + 56, py + 68, "Unable to load PNG", kWarn, 1);
+    }
+}
+
+void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items, int sel) {
+    fill_rect(r, 0, 0, kScreenW, kScreenH, {0, 0, 0, 255});
+    if (items.empty()) return;
+    const auto &cur = items[static_cast<std::size_t>(sel)];
+    int tw = 0, th = 0;
+    SDL_Texture *tex = museum.get_preview(cur.path, tw, th);
+    if (tex != nullptr) {
+        draw_fit_texture(r, tex, tw, th, 0, 0, kScreenW, kScreenH);
+    }
+    fill_rect(r, 0, kScreenH - 18, kScreenW, 18, {6, 10, 22, 200});
+    char bar[96];
+    std::snprintf(bar, sizeof bar, "%s (%d/%zu)  D-Pad: Browse  X/O: Close", truncate_str(cur.name, 16).c_str(),
+                  sel + 1, items.size());
+    draw_text(r, 10, kScreenH - 13, bar, kText, 1);
+}
+
+void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
+    fill_rect(r, 22, 56, 436, 182, {16, 22, 46, 232});
+    stroke_rect(r, 22, 56, 436, 182, accent);
+
+    draw_text(r, 34, 68, "Memory Stick (local converted data)", kAccent, 1);
+    char line[80];
+    std::snprintf(line, sizeof line, "  Scripts (.lrvn): %zu", museum.script_count());
+    draw_text(r, 34, 86, line, kText, 1);
+    std::snprintf(line, sizeof line, "  BG / CG (.png):  %zu", museum.bg_images().size());
+    draw_text(r, 34, 102, line, kText, 1);
+    std::snprintf(line, sizeof line, "  Sprites (.png):  %zu", museum.char_images().size());
+    draw_text(r, 34, 118, line, kText, 1);
+    std::snprintf(line, sizeof line, "  BGM / SE (.ogg): %zu / %zu", museum.bgm_count(), museum.se_count());
+    draw_text(r, 34, 134, line, kText, 1);
+    std::snprintf(line, sizeof line, "  Collection art:  %zu", museum.collection().size());
+    draw_text(r, 34, 150, line, kText, 1);
+
+    lr::SaveState saved;
+    if (vn.load_progress(saved)) {
+        std::snprintf(line, sizeof line, "  Save file:       %s (op %zu)", truncate_str(saved.scenario, 16).c_str(),
+                      saved.pc);
+        draw_text(r, 34, 166, line, kMint, 1);
+    } else {
+        draw_text(r, 34, 166, "  Save file:       none yet", kMuted, 1);
+    }
+
+    fill_rect(r, 34, 186, 412, 1, {62, 78, 126, 160});
+    draw_text(r, 34, 196, "PC source: ~1.8 GB across 7 .xp3 archives", kMuted, 1);
+    draw_text(r, 34, 212, "  voice: 908M  parts: 315M  char: 130M  event: 73M", kMuted, 1);
+}
+
+void render_scripts_room(SDL_Renderer *r, const RoomInfo &room, const lr::Museum &museum) {
+    fill_rect(r, 22, 56, 436, 182, {16, 22, 46, 232});
+    stroke_rect(r, 22, 56, 436, 182, room.accent);
+    for (int i = 0; i < room.line_count; ++i) {
+        draw_text(r, 36, 72 + i * 18, room.body[i], kText, 1);
+    }
+    fill_rect(r, 34, 184, 412, 1, {62, 78, 126, 160});
+    char line[80];
+    std::snprintf(line, sizeof line, "Compiled LRVN v1 scripts ready: %zu", museum.script_count());
+    draw_text(r, 36, 198, line, museum.script_count() > 0 ? kMint : kGold, 1);
+    draw_text(r, 36, 214, "Press Play on Home to resume from save.dat.", kMuted, 1);
+}
+
 }  // namespace
 
 int main(int, char **) {
@@ -310,7 +460,10 @@ int main(int, char **) {
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
-    lr::VnEngine vn(renderer, find_data_dir());
+    const std::string data_dir = find_data_dir();
+    const std::string collection_dir = find_collection_dir(data_dir);
+    lr::VnEngine vn(renderer, data_dir);
+    lr::Museum museum(renderer, data_dir, collection_dir);
 
     SDL_Texture *logo = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, kLogoW, kLogoH);
     if (logo != nullptr) {
@@ -318,7 +471,6 @@ int main(int, char **) {
         SDL_SetTextureBlendMode(logo, SDL_BLENDMODE_BLEND);
     }
 
-    // Subtle fireflies / stars across the night sky.
     std::vector<Star> stars;
     for (int i = 0; i < 36; ++i) {
         const float fx = static_cast<float>((i * 137 + 29) % (kScreenW - 8));
@@ -351,8 +503,10 @@ int main(int, char **) {
                 case SDLK_RETURN: case SDLK_z: buttons |= kBtnAccept; break;
                 case SDLK_ESCAPE: case SDLK_x: buttons |= kBtnBack; break;
                 case SDLK_h: buttons |= kBtnTriangle; break;
+                case SDLK_s: buttons |= kBtnSquare; break;
                 case SDLK_q: buttons |= kBtnL; break;
                 case SDLK_e: buttons |= kBtnR; break;
+                case SDLK_SPACE: buttons |= kBtnStart; break;
                 default: break;
                 }
             }
@@ -363,14 +517,23 @@ int main(int, char **) {
         if (screen == Screen::Main) {
             if (pressed & kBtnUp) main_sel = (main_sel + 3) % 4;
             if (pressed & kBtnDown) main_sel = (main_sel + 1) % 4;
-            if (pressed & kBtnStart) screen = Screen::Museum;
+            if (pressed & kBtnStart) {
+                museum.refresh();
+                screen = Screen::Museum;
+            }
             if (pressed & kBtnAccept) {
                 if (main_sel == 0) {
+                    vn.stop_audio();
                     if (vn.has_data() && vn.start(true)) screen = Screen::Playing;
                     else screen = Screen::PlayNotice;
-                } else if (main_sel == 1) screen = Screen::Museum;
-                else if (main_sel == 2) screen = Screen::Settings;
-                else g_running = false;
+                } else if (main_sel == 1) {
+                    museum.refresh();
+                    screen = Screen::Museum;
+                } else if (main_sel == 2) {
+                    screen = Screen::Settings;
+                } else {
+                    g_running = false;
+                }
             }
         } else if (screen == Screen::Playing) {
             if (pressed & kBtnAccept) vn.advance();
@@ -385,16 +548,83 @@ int main(int, char **) {
         } else if (screen == Screen::Museum) {
             const int col = museum_sel % 2;
             const int row = museum_sel / 2;
-            if (pressed & kBtnLeft) museum_sel = row * 2 + (col ^ 1);
-            if (pressed & kBtnRight) museum_sel = row * 2 + (col ^ 1);
+            if (pressed & (kBtnLeft | kBtnRight)) museum_sel = row * 2 + (col ^ 1);
             if (pressed & kBtnUp) museum_sel = ((row + 2) % 3) * 2 + col;
             if (pressed & kBtnDown) museum_sel = ((row + 1) % 3) * 2 + col;
-            if (pressed & kBtnAccept) screen = Screen::Room;
-            if (pressed & kBtnBack) screen = Screen::Main;
+            if (pressed & kBtnAccept) {
+                museum.fullscreen_ = false;
+                museum.refresh();
+                screen = Screen::Room;
+            }
+            if (pressed & kBtnBack) {
+                vn.stop_audio();
+                screen = Screen::Main;
+            }
         } else if (screen == Screen::Room) {
-            if (pressed & kBtnBack) screen = Screen::Museum;
-            if (pressed & kBtnLeft) museum_sel = (museum_sel + kRoomCount - 1) % kRoomCount;
-            if (pressed & kBtnRight) museum_sel = (museum_sel + 1) % kRoomCount;
+            auto switch_room = [&](int delta) {
+                museum.fullscreen_ = false;
+                museum_sel = (museum_sel + delta + kRoomCount) % kRoomCount;
+                if (museum_sel != kRoomMusic) vn.stop_audio();
+            };
+
+            if (museum.fullscreen_ && (museum_sel == kRoomGallery || museum_sel == kRoomCollection)) {
+                const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
+                int &sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
+                if (!items.empty()) {
+                    const int n = static_cast<int>(items.size());
+                    if (pressed & (kBtnLeft | kBtnUp)) sel = (sel + n - 1) % n;
+                    if (pressed & (kBtnRight | kBtnDown)) sel = (sel + 1) % n;
+                }
+                if (pressed & (kBtnAccept | kBtnBack)) museum.fullscreen_ = false;
+            } else {
+                if (pressed & kBtnBack) {
+                    if (museum_sel == kRoomMusic) vn.stop_audio();
+                    screen = Screen::Museum;
+                } else if (pressed & kBtnL) {
+                    switch_room(-1);
+                } else if (pressed & kBtnR) {
+                    switch_room(1);
+                } else if (museum_sel == kRoomMusic) {
+                    const auto &items = museum.audio();
+                    const int n = static_cast<int>(items.size());
+                    if (n > 0) {
+                        if (pressed & kBtnUp) museum.audio_sel = (museum.audio_sel + n - 1) % n;
+                        if (pressed & kBtnDown) museum.audio_sel = (museum.audio_sel + 1) % n;
+                        if (pressed & kBtnLeft) museum.audio_sel = std::max(0, museum.audio_sel - 7);
+                        if (pressed & kBtnRight) museum.audio_sel = std::min(n - 1, museum.audio_sel + 7);
+                        if (pressed & kBtnAccept) {
+                            const auto &entry = items[static_cast<std::size_t>(museum.audio_sel)];
+                            if (vn.is_audio_playing() && vn.playing_label() == entry.name) {
+                                vn.stop_audio();
+                            } else if (entry.is_se) {
+                                vn.play_file_se(entry.path, entry.name);
+                            } else {
+                                vn.play_file_bgm(entry.path, entry.name);
+                            }
+                        }
+                    }
+                    if (pressed & kBtnSquare) vn.stop_audio();
+                } else if (museum_sel == kRoomGallery || museum_sel == kRoomCollection) {
+                    if (museum_sel == kRoomGallery && (pressed & kBtnSquare)) {
+                        museum.gallery_chars_ = !museum.gallery_chars_;
+                        museum.gallery_sel = 0;
+                        museum.gallery_scroll = 0;
+                    }
+                    const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
+                    int &sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
+                    const int n = static_cast<int>(items.size());
+                    if (n > 0) {
+                        if (pressed & kBtnUp) sel = (sel + n - 1) % n;
+                        if (pressed & kBtnDown) sel = (sel + 1) % n;
+                        if (pressed & kBtnLeft) sel = std::max(0, sel - 7);
+                        if (pressed & kBtnRight) sel = std::min(n - 1, sel + 7);
+                        if (pressed & kBtnAccept) museum.fullscreen_ = true;
+                    }
+                } else {
+                    if (pressed & kBtnLeft) switch_room(-1);
+                    if (pressed & kBtnRight) switch_room(1);
+                }
+            }
         } else if (screen == Screen::PlayNotice) {
             if (pressed & (kBtnBack | kBtnAccept)) screen = Screen::Main;
         } else if (screen == Screen::Settings) {
@@ -419,22 +649,31 @@ int main(int, char **) {
             SDL_Delay(16);
             continue;
         }
+
+        if (screen == Screen::Room && museum.fullscreen_ &&
+            (museum_sel == kRoomGallery || museum_sel == kRoomCollection)) {
+            const auto &items = (museum_sel == kRoomGallery) ? museum.active_gallery() : museum.collection();
+            const int sel = (museum_sel == kRoomGallery) ? museum.gallery_sel : museum.collection_sel;
+            render_fullscreen_preview(renderer, museum, items, sel);
+            SDL_RenderPresent(renderer);
+            SDL_Delay(16);
+            continue;
+        }
+
         draw_background(renderer, stars, elapsed, stars_on);
 
         if (screen == Screen::Main) {
-            // Header
             draw_text(renderer, 22, 18, "Luminous Rabbit", kText, 2);
-            draw_text(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.2.0)", kMuted, 1);
+            draw_text(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.3.0)", kMuted, 1);
 
-            // NSFW badge
             fill_rect(renderer, 22, 54, 210, 16, {62, 24, 30, 220});
             stroke_rect(renderer, 22, 54, 210, 16, kWarn);
             draw_text(renderer, 30, 58, "18+ NSFW / SENSITIVE THEMES", kWarn, 1);
 
-            // Menu buttons
             char play_label[64];
             if (vn.has_data())
-                std::snprintf(play_label, sizeof play_label, "Play (%zu scene%s)", vn.scenario_count(), vn.scenario_count() == 1 ? "" : "s");
+                std::snprintf(play_label, sizeof play_label, "Play (%zu scene%s)", vn.scenario_count(),
+                              vn.scenario_count() == 1 ? "" : "s");
             else
                 std::snprintf(play_label, sizeof play_label, "Play (no data yet)");
             draw_button(renderer, 22, 86, 210, 28, play_label, main_sel == 0, kAccent);
@@ -442,7 +681,6 @@ int main(int, char **) {
             draw_button(renderer, 22, 158, 210, 28, "Settings", main_sel == 2, kGold);
             draw_button(renderer, 22, 194, 210, 28, "Exit", main_sel == 3, kWarn);
 
-            // Provisional logo card on the right
             fill_rect(renderer, 300, 54, 154, 154, {13, 19, 36, 235});
             stroke_rect(renderer, 300, 54, 154, 154, {92, 122, 184, 180});
             if (logo != nullptr) {
@@ -451,7 +689,6 @@ int main(int, char **) {
             }
             draw_text(renderer, 314, 214, "provisional logo", kMuted, 1);
 
-            // Footer
             fill_rect(renderer, 0, kScreenH - 22, kScreenW, 22, {8, 12, 28, 210});
             draw_text(renderer, 16, kScreenH - 15, "D-Pad: Move   X: Open   START: Museum", kMuted, 1);
             draw_text(renderer, 424, kScreenH - 15, kVersion, kAccent, 1);
@@ -470,27 +707,47 @@ int main(int, char **) {
         } else if (screen == Screen::Room) {
             const RoomInfo &room = kRooms[museum_sel];
             fill_rect(renderer, 0, 0, kScreenW, 4, room.accent);
-            draw_text(renderer, 22, 18, room.title, kText, 2);
-            draw_text(renderer, 22, 38, room.subtitle, room.accent, 1);
+            draw_text(renderer, 22, 16, room.title, kText, 2);
+            draw_text(renderer, 22, 36, room.subtitle, room.accent, 1);
 
-            fill_rect(renderer, 22, 58, 436, 178, {16, 22, 46, 232});
-            stroke_rect(renderer, 22, 58, 436, 178, room.accent);
-            for (int i = 0; i < room.line_count; ++i) {
-                draw_text(renderer, 36, 76 + i * 18, room.body[i], kText, 1);
+            const char *footer = "L/R: Switch room   O: Back to Museum";
+            if (museum_sel == kRoomHistory) {
+                fill_rect(renderer, 22, 56, 436, 182, {16, 22, 46, 232});
+                stroke_rect(renderer, 22, 56, 436, 182, room.accent);
+                for (int i = 0; i < room.line_count; ++i) {
+                    draw_text(renderer, 36, 72 + i * 19, room.body[i], kText, 1);
+                }
+            } else if (museum_sel == kRoomMusic) {
+                render_music_room(renderer, museum, vn, room.accent);
+                footer = "Up/Dn: Track  X: Play  []: Stop  L/R: Room  O: Back";
+            } else if (museum_sel == kRoomGallery) {
+                render_image_room(renderer, museum, museum.active_gallery(), museum.gallery_sel, museum.gallery_scroll,
+                                  museum.gallery_chars_ ? "Sprites" : "BG / CG",
+                                  "No converted images found in:", "  data/bg/  or  data/char/", room.accent);
+                footer = "X: Full  []: BG/Char  L/R: Room  O: Back";
+            } else if (museum_sel == kRoomScripts) {
+                render_scripts_room(renderer, room, museum);
+            } else if (museum_sel == kRoomStats) {
+                render_stats_room(renderer, museum, vn, room.accent);
+            } else if (museum_sel == kRoomCollection) {
+                render_image_room(renderer, museum, museum.collection(), museum.collection_sel,
+                                  museum.collection_scroll, "Collection", "Put your own box/manual/disc scans in:",
+                                  "  ms0:/PSP/GAME/LuminousRabbit/collection/", room.accent);
+                footer = "Up/Dn: Select  X: Full  L/R: Room  O: Back";
             }
 
             fill_rect(renderer, 0, kScreenH - 22, kScreenW, 22, {8, 12, 28, 210});
-            draw_text(renderer, 16, kScreenH - 15, "L/R: Switch room   O: Back to Museum", kMuted, 1);
+            draw_text(renderer, 14, kScreenH - 15, footer, kMuted, 1);
         } else if (screen == Screen::PlayNotice) {
             draw_text(renderer, 22, 18, "VN Engine Status", kText, 2);
             fill_rect(renderer, 22, 58, 436, 164, {16, 22, 46, 235});
             stroke_rect(renderer, 22, 58, 436, 164, kAccent);
             draw_text(renderer, 36, 76, "No converted game data found in:", kMuted, 1);
             draw_text(renderer, 36, 94, "  ms0:/PSP/GAME/LuminousRabbit/data/", kGold, 1);
-            draw_text(renderer, 36, 122, "Next milestones:", kAccent, 1);
-            draw_text(renderer, 36, 140, "  1. Convert XP3 -> PNG/OGG/bytecode", kText, 1);
-            draw_text(renderer, 36, 158, "  2. KAG script VM + text box", kText, 1);
-            draw_text(renderer, 36, 176, "  3. BG/sprite layers + audio playback", kText, 1);
+            draw_text(renderer, 36, 122, "How to generate your local data:", kAccent, 1);
+            draw_text(renderer, 36, 140, "  1. Run tools/kag_compile.py on your PC copy", kText, 1);
+            draw_text(renderer, 36, 158, "  2. Run tools/build_psp_data.py -> data/", kText, 1);
+            draw_text(renderer, 36, 176, "  3. Copy data/ beside EBOOT.PBP on PSP", kText, 1);
             fill_rect(renderer, 0, kScreenH - 22, kScreenW, 22, {8, 12, 28, 210});
             draw_text(renderer, 16, kScreenH - 15, "X / O: Back", kMuted, 1);
         } else if (screen == Screen::Settings) {
@@ -509,6 +766,7 @@ int main(int, char **) {
         SDL_Delay(16);
     }
 
+    museum.destroy_preview();
     if (logo != nullptr) SDL_DestroyTexture(logo);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);

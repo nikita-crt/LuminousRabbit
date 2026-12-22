@@ -16,12 +16,16 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import os
 import shutil
 import struct
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Dict, List, Set, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 from PIL import Image
 
@@ -105,39 +109,48 @@ def resize_char(img: Image.Image) -> Image.Image:
 def convert_image(
     tlg2png: Path,
     tmp_dir: Path,
-    archive_path: Path,
-    entry: xp3_extract.Entry,
+    raw: bytes,
+    entry_name: str,
     dest: Path,
     is_char: bool,
+    optimize: bool = False,
 ) -> bool:
     if dest.is_file():
         return True
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with archive_path.open("rb") as fp:
-        raw = xp3_extract.read_entry(fp, entry)
-    ext = Path(entry.name).suffix.lower()
+    ext = Path(entry_name).suffix.lower()
+    tag = f"{dest.parent.name}_{dest.stem}_{os.getpid()}_{threading.get_ident()}"
+    tmp_out = dest.with_suffix(".tmp.png")
     if ext == ".tlg":
-        tmp_tlg = tmp_dir / f"{entry.adlr:08x}.tlg"
-        tmp_png = tmp_dir / f"{entry.adlr:08x}.png"
+        tmp_tlg = tmp_dir / f"{tag}.tlg"
+        tmp_png = tmp_dir / f"{tag}.png"
         tmp_tlg.write_bytes(raw)
         res = subprocess.run([str(tlg2png), str(tmp_tlg), str(tmp_png)], capture_output=True)
         tmp_tlg.unlink(missing_ok=True)
         if res.returncode != 0 or not tmp_png.is_file():
             tmp_png.unlink(missing_ok=True)
-            print(f"  WARN: failed to decode {entry.name}", file=sys.stderr)
+            print(f"  WARN: failed to decode {entry_name}", file=sys.stderr)
             return False
-        img = Image.open(tmp_png)
-        out_img = resize_char(img) if is_char else resize_bg(img)
-        out_img.save(dest, optimize=True)
-        tmp_png.unlink(missing_ok=True)
+        try:
+            with Image.open(tmp_png) as img:
+                out_img = resize_char(img) if is_char else resize_bg(img)
+                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6)
+            tmp_out.replace(dest)
+        finally:
+            tmp_png.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
         return True
     if ext == ".png":
-        tmp_png = tmp_dir / f"{entry.adlr:08x}.png"
+        tmp_png = tmp_dir / f"{tag}.png"
         tmp_png.write_bytes(raw)
-        img = Image.open(tmp_png)
-        out_img = resize_char(img) if is_char else resize_bg(img)
-        out_img.save(dest, optimize=True)
-        tmp_png.unlink(missing_ok=True)
+        try:
+            with Image.open(tmp_png) as img:
+                out_img = resize_char(img) if is_char else resize_bg(img)
+                out_img.save(tmp_out, format="PNG", optimize=optimize, compress_level=6)
+            tmp_out.replace(dest)
+        finally:
+            tmp_png.unlink(missing_ok=True)
+            tmp_out.unlink(missing_ok=True)
         return True
     return False
 
@@ -148,8 +161,11 @@ def main() -> int:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=None)
     parser.add_argument("--scenarios", nargs="*", default=None, help="Scenario stems (default: all)")
+    parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 4), help="Parallel worker threads")
+    parser.add_argument("--optimize-png", action="store_true", help="Run slower Pillow PNG optimize pass")
     args = parser.parse_args()
 
+    t0 = time.monotonic()
     out = args.out or (args.work / "psp_data")
     tlg2png = args.work / "bin" / "tlg2png"
     if not tlg2png.is_file():
@@ -182,6 +198,7 @@ def main() -> int:
         ses |= se
 
     (scripts_out / "order.txt").write_text("\n".join(copied_scripts) + "\n", encoding="utf-8")
+    print(f"Scanned {len(copied_scripts)} scripts: refs bg/cg={len(cgs)} char={len(chars)} bgm={len(bgms)} se={len(ses)}", flush=True)
 
     # Index archives in priority order (patch overrides parts/event/char).
     patch_p = args.game_dir / "patch.xp3"
@@ -197,7 +214,19 @@ def main() -> int:
     tmp_dir = args.work / "tmp_conv"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    def find_img(name: str, is_char: bool) -> Tuple[Path, xp3_extract.Entry] | None:
+    archive_locks: Dict[Path, threading.Lock] = {
+        patch_p: threading.Lock(),
+        parts_p: threading.Lock(),
+        event_p: threading.Lock(),
+        char_p: threading.Lock(),
+    }
+
+    def read_xp3(ap: Path, entry: xp3_extract.Entry) -> bytes:
+        with archive_locks[ap]:
+            with ap.open("rb") as fp:
+                return xp3_extract.read_entry(fp, entry)
+
+    def find_img(name: str, is_char: bool) -> Optional[Tuple[Path, xp3_extract.Entry]]:
         key = name.lower()
         order = [(patch_p, patch_idx), (char_p, char_idx)] if is_char else [(patch_p, patch_idx), (event_p, event_idx), (parts_p, parts_idx)]
         for ap, idx in order:
@@ -207,37 +236,106 @@ def main() -> int:
                     return ap, e
         return None
 
-    n_cg = 0
-    for name in sorted(cgs):
-        found = find_img(name, False)
-        if found and convert_image(tlg2png, tmp_dir, found[0], found[1], out / "bg" / f"{name.lower()}.png", False):
-            n_cg += 1
+    def process_batch(names: Set[str], subdir: str, is_char: bool, label: str) -> Tuple[int, List[str]]:
+        missing: List[str] = []
+        todo: List[Tuple[str, Path, xp3_extract.Entry, Path]] = []
+        seen_dest: Set[Path] = set()
+        done = 0
+        for name in sorted(names):
+            dest = out / subdir / f"{name.lower()}.png"
+            if dest in seen_dest:
+                continue
+            seen_dest.add(dest)
+            if dest.is_file():
+                done += 1
+                continue
+            found = find_img(name, is_char)
+            if found is None:
+                missing.append(name)
+                continue
+            todo.append((name, found[0], found[1], dest))
 
-    n_char = 0
-    for name in sorted(chars):
-        found = find_img(name, True)
-        if found and convert_image(tlg2png, tmp_dir, found[0], found[1], out / "char" / f"{name.lower()}.png", True):
-            n_char += 1
+        if not todo:
+            return done, missing
+
+        print(f"Converting {len(todo)} {label} images ({done} already cached, jobs={args.jobs})...", flush=True)
+        failed: List[str] = []
+        completed = 0
+
+        def worker(item: Tuple[str, Path, xp3_extract.Entry, Path]) -> Tuple[str, bool]:
+            name, ap, entry, dest = item
+            raw = read_xp3(ap, entry)
+            ok = convert_image(tlg2png, tmp_dir, raw, entry.name, dest, is_char, optimize=args.optimize_png)
+            return name, ok
+
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            futures = [pool.submit(worker, item) for item in todo]
+            for fut in as_completed(futures):
+                name, ok = fut.result()
+                completed += 1
+                if ok:
+                    done += 1
+                else:
+                    failed.append(name)
+                if completed % 100 == 0 or completed == len(todo):
+                    print(f"  {label}: {completed}/{len(todo)} ({time.monotonic() - t0:.1f}s)", flush=True)
+
+        return done, missing + failed
+
+    n_cg, missing_cg = process_batch(cgs, "bg", False, "bg/cg")
+    n_char, missing_char = process_batch(chars, "char", True, "char")
 
     def copy_ogg(name: str, subdir: str) -> bool:
-        key = f"{name.lower()}.ogg"
+        base = name.lower()
+        candidates = [f"{base}.ogg"]
+        if subdir == "se" and base.isdigit():
+            candidates.append(f"se{base}.ogg")
         for ap, idx in ((patch_p, patch_idx), (parts_p, parts_idx)):
-            e = idx.get(key)
-            if e is not None:
-                dest = out / subdir / key
-                if not dest.is_file():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with ap.open("rb") as fp:
-                        dest.write_bytes(xp3_extract.read_entry(fp, e))
-                return True
+            for key in candidates:
+                e = idx.get(key)
+                if e is not None:
+                    dest = out / subdir / f"{base}.ogg"
+                    if not dest.is_file():
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_bytes(read_xp3(ap, e))
+                    return True
         return False
 
-    n_bgm = sum(copy_ogg(name, "bgm") for name in sorted(bgms))
-    n_se = sum(copy_ogg(name, "se") for name in sorted(ses))
+    missing_bgm: List[str] = []
+    n_bgm = 0
+    for name in sorted(bgms):
+        if copy_ogg(name, "bgm"):
+            n_bgm += 1
+        else:
+            missing_bgm.append(name)
+
+    missing_se: List[str] = []
+    n_se = 0
+    for name in sorted(ses):
+        if copy_ogg(name, "se"):
+            n_se += 1
+        else:
+            missing_se.append(name)
+
     shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    print(f"PSP data ready in {out}")
-    print(f"  scripts={len(copied_scripts)} bg/cg={n_cg}/{len(cgs)} char={n_char}/{len(chars)} bgm={n_bgm}/{len(bgms)} se={n_se}/{len(ses)}")
+    solid_bg_count = 0
+    filtered_missing_cg: List[str] = []
+    for item in missing_cg:
+        low = item.lower()
+        if low in ("black", "white") or (item.count(",") == 2 and all(p.strip().isdigit() for p in item.split(","))):
+            solid_bg_count += 1
+        else:
+            filtered_missing_cg.append(item)
+
+    elapsed = time.monotonic() - t0
+    print(f"PSP data ready in {out} ({elapsed:.1f}s)")
+    print(f"  scripts={len(copied_scripts)} bg/cg={n_cg}/{len(cgs)} (solid={solid_bg_count}) char={n_char}/{len(chars)} bgm={n_bgm}/{len(bgms)} se={n_se}/{len(ses)}")
+    for label, items in (("bg/cg", filtered_missing_cg), ("char", missing_char), ("bgm", missing_bgm), ("se", missing_se)):
+        if items:
+            sample = ", ".join(items[:12])
+            extra = f" ... (+{len(items) - 12} more)" if len(items) > 12 else ""
+            print(f"  missing {label} ({len(items)}): {sample}{extra}")
     return 0
 
 

@@ -201,18 +201,81 @@ void VnEngine::stop_audio() {
         Mix_FreeChunk(se_);
         se_ = nullptr;
     }
+    playing_label_.clear();
+}
+
+bool VnEngine::is_audio_playing() const {
+    if (!audio_ready_) return false;
+    return Mix_PlayingMusic() != 0 || Mix_Playing(-1) > 0;
+}
+
+bool VnEngine::play_file_bgm(const std::string &full_path, const std::string &label) {
+    if (!audio_ready_ || full_path.empty()) return false;
+    Mix_Music *next = Mix_LoadMUS(full_path.c_str());
+    if (next == nullptr) return false;
+    stop_audio();
+    bgm_ = next;
+    bgm_name_ = label;
+    playing_label_ = label;
+    Mix_PlayMusic(bgm_, -1);
+    return true;
+}
+
+bool VnEngine::play_file_se(const std::string &full_path, const std::string &label) {
+    if (!audio_ready_ || full_path.empty()) return false;
+    Mix_Chunk *chunk = Mix_LoadWAV(full_path.c_str());
+    if (chunk == nullptr) return false;
+    stop_audio();
+    se_ = chunk;
+    playing_label_ = label;
+    Mix_PlayChannel(-1, se_, 0);
+    return true;
+}
+
+bool VnEngine::has_save_file() const {
+    std::ifstream in(data_dir_ + "/save.dat");
+    return static_cast<bool>(in);
 }
 
 void VnEngine::set_bg(const std::string &name) {
     if (name.empty()) return;
     const std::string key = lower_str(name);
-    if (key == bg_name_ && bg_texture_ != nullptr) return;
+    if (key == bg_name_ && (bg_texture_ != nullptr || bg_is_solid_)) return;
+
+    // Handle solid-color @Cg directives ("BLACK", "WHITE", or "R,G,B").
+    auto set_solid = [&](std::uint8_t r, std::uint8_t g, std::uint8_t b) {
+        if (bg_texture_ != nullptr) {
+            SDL_DestroyTexture(bg_texture_);
+            bg_texture_ = nullptr;
+        }
+        bg_solid_ = SDL_Color{r, g, b, 255};
+        bg_is_solid_ = true;
+        bg_name_ = key;
+        blackout_ = false;
+    };
+    if (key == "black") {
+        set_solid(0, 0, 0);
+        return;
+    }
+    if (key == "white") {
+        set_solid(255, 255, 255);
+        return;
+    }
+    int r = 0, g = 0, b = 0;
+    if (std::sscanf(key.c_str(), "%d,%d,%d", &r, &g, &b) == 3) {
+        set_solid(static_cast<std::uint8_t>(std::max(0, std::min(255, r))),
+                  static_cast<std::uint8_t>(std::max(0, std::min(255, g))),
+                  static_cast<std::uint8_t>(std::max(0, std::min(255, b))));
+        return;
+    }
+
     const std::string path = data_dir_ + "/bg/" + key + ".png";
     SDL_Surface *surf = IMG_Load(path.c_str());
     if (surf == nullptr) return;
     if (bg_texture_ != nullptr) SDL_DestroyTexture(bg_texture_);
     bg_texture_ = SDL_CreateTextureFromSurface(renderer_, surf);
     SDL_FreeSurface(surf);
+    bg_is_solid_ = false;
     bg_name_ = key;
     blackout_ = false;
 }
@@ -287,7 +350,10 @@ void VnEngine::play_se(const std::string &name) {
     const std::string path = data_dir_ + "/se/" + lower_str(name) + ".ogg";
     Mix_Chunk *chunk = Mix_LoadWAV(path.c_str());
     if (chunk == nullptr) return;
-    if (se_ != nullptr) Mix_FreeChunk(se_);
+    if (se_ != nullptr) {
+        Mix_HaltChannel(-1);
+        Mix_FreeChunk(se_);
+    }
     se_ = chunk;
     Mix_PlayChannel(-1, se_, 0);
 }
@@ -460,10 +526,14 @@ void VnEngine::step_scenario(int delta) {
 }
 
 void VnEngine::render(float elapsed) {
-    fill(renderer_, 0, 0, kScreenW, kScreenH, 0, 0, 0, 255);
-    if (!blackout_ && bg_texture_ != nullptr) {
+    if (!blackout_ && bg_texture_ != nullptr && !bg_is_solid_) {
+        fill(renderer_, 0, 0, kScreenW, kScreenH, 0, 0, 0, 255);
         SDL_Rect full{0, 0, kScreenW, kScreenH};
         SDL_RenderCopy(renderer_, bg_texture_, nullptr, &full);
+    } else if (!blackout_ && bg_is_solid_) {
+        fill(renderer_, 0, 0, kScreenW, kScreenH, bg_solid_.r, bg_solid_.g, bg_solid_.b, 255);
+    } else {
+        fill(renderer_, 0, 0, kScreenW, kScreenH, 0, 0, 0, 255);
     }
     if (!blackout_) {
         for (const CharSlot &slot : chars_) {

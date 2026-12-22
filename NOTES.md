@@ -29,4 +29,19 @@
   - Probado con `00_a001` y `00_a002`: **`scripts=2`, `bg/cg=10/10`, `char=13/13`, `bgm=3/3`, `se=6/6`** en apenas **`8.8 MB`**.
   - `src/vn_engine.hpp` / `src/vn_engine.cpp`: motor `LRVN` nativo con `SDL2_image` y `SDL2_mixer` (`libvorbisfile`/`libvorbis`/`libogg`): fondos, capas de personajes posicionadas en `800×600` → `480×272`, caja de diálogo con nombre y ajuste de líneas, BGM con fade, SFX, ocultar UI (`Triángulo`), salto de escenario (`L`/`R`) y guardado automático (`save.dat`).
   - `build/EBOOT.PBP` (`3.9 MB`) verificado en `PPSSPPHeadless`: abre `data/scripts/order.txt`, inicializa audio PSP a `44.1 kHz` (`sceAudioChReserve` + `sceAudioOutputPannedBlocking`) y corre en `480×272` sin errores.
-- Siguiente paso: convertir los 306 escenarios completos (`--scenarios` vacío) y añadir **transiciones, menú de elecciones (`@if`), backlog y salas vivas del Museo Digital** (reproductor de música y galería local).
+- **Conversión completa + Museo Digital en vivo (`v0.3.0`, 2026-12-21)**:
+  - `tools/build_psp_data.py`: paralelizado con `ThreadPoolExecutor` (`--jobs 12`), archivos temporales seguros por hilo, deduplicación insensible a mayúsculas, respaldo numérico para SE (`204` → `se/se204.ogg`) y reporte de faltantes.
+  - Los **306 escenarios** completos convertidos en **`22.6 s`** a `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/psp_data/` (**`180 MB` totales**):
+    - `scripts`: `306` `.lrvn` + `order.txt` (`4.5 MB`)
+    - `bg/cg`: `339` PNG (`61 MB`) + `5` colores sólidos (`BLACK`, `WHITE`, `0,174,239`, `225,11,11`, `255,255,255`) + `2` duplicados por mayúsculas (**100%**)
+    - `char`: `883/883` PNG con alfa (`69 MB`, **100%**)
+    - `bgm`: `19/19` `.ogg` (`38 MB`, **100%**)
+    - `se`: `136/136` `.ogg` (`8.2 MB`, **100%**)
+  - `src/vn_engine.hpp` / `src/vn_engine.cpp`: soporte de fondos sólidos en `@Cg` (`BLACK`, `WHITE`, `R,G,B`), métodos `play_file_bgm`/`play_file_se`/`is_audio_playing`/`has_save_file`, y `Mix_HaltChannel(-1)` antes de liberar SFX para evitar uso tras liberación.
+  - `src/museum.hpp` / `src/museum.cpp` + `src/main.cpp`: Museo Digital vivo (escaneo portátil con `dirent.h`):
+    - **Music & SFX**: lista de `.ogg` (BGM + SE), `X` reproduce/pausa, `Cuadrado` (`S`) detiene, indicador `PLAYING`.
+    - **Gallery**: visor dividido lista + vista previa `PNG` con `X` pantalla completa y `Cuadrado` (`S`) para alternar entre `BG / CG` y `Sprites`.
+    - **Scripts** y **Stats**: conteos reales de la Memory Stick y estado de `save.dat`.
+    - **Collection**: visor de escaneos propios en `collection/` (estado vacío si aún no hay archivos).
+  - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (`-Wall -Wextra`, 0 warnings, `offscreen`/`dummy` sin errores), y `PPSSPPHeadless` (`sceIoDopen` OK en `data/bgm`, `data/se`, `data/bg`, `data/char`; `order.txt` OK; audio PSP OK).
+- Siguiente paso: transiciones suaves, menú de elecciones (`@if`), historial/backlog de diálogo y reemplazar el logo provisional cuando llegue el dibujo a mano.

@@ -45,7 +45,12 @@ public:
 
     bool start(bool resume = true);
     bool load_scenario(const std::string &stem, std::size_t start_pc = 0);
+    bool play_file_bgm(const std::string &full_path, const std::string &label);
+    bool play_file_se(const std::string &full_path, const std::string &label);
     void stop_audio();
+    [[nodiscard]] bool is_audio_playing() const;
+    [[nodiscard]] const std::string &playing_label() const { return playing_label_; }
+    [[nodiscard]] bool has_save_file() const;
 
     void advance();
     void toggle_ui() { ui_hidden_ = !ui_hidden_; }
@@ -82,6 +87,8 @@ private:
     bool ended_{};
 
     SDL_Texture *bg_texture_{};
+    SDL_Color bg_solid_{0, 0, 0, 255};
+    bool bg_is_solid_{true};
     std::string bg_name_;
     std::vector<CharSlot> chars_;
 
@@ -89,6 +96,7 @@ private:
     Mix_Music *bgm_{};
     std::string bgm_name_;
     Mix_Chunk *se_{};
+    std::string playing_label_;
 };
 
 // Shared bitmap text helper (defined in main.cpp / vn_engine.cpp).
