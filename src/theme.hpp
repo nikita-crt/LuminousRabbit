@@ -101,7 +101,7 @@ struct TextBoxPrefs {
     int auto_speed{0};         // 0 (off), 1 (slow) .. 4 (fast)
     DisplayFontId display_font{DisplayFontId::OpenSans};
     bool color_text{true};     // subtle per-character dialogue tinting
-    bool skip_read_only{true}; // Skip mode stops at unread lines
+    bool skip_read_only{false}; // Allow skipping unread lines out of the box (configurable)
     bool voice_sync{true};     // Sync text reveal timing to actual voice line duration
 
     // Global GUI typography customization (applies across menus, museum, cards & dialogue)

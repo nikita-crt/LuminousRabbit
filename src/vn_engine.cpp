@@ -302,6 +302,37 @@ std::string char_slot_key(const std::string &name) {
     return name.substr(0, std::min<std::size_t>(4, name.size()));
 }
 
+// Measure transparent rows below the lowest opaque pixel so cut-off bust sprites sit flush to the bottom edge.
+int measure_surface_bottom_pad(SDL_Surface *surf) {
+    if (surf == nullptr || surf->w <= 0 || surf->h <= 0) return 0;
+    if (!SDL_ISPIXELFORMAT_ALPHA(surf->format->format)) return 0;
+    SDL_Surface *rgba = (surf->format->format == SDL_PIXELFORMAT_RGBA32)
+                            ? nullptr
+                            : SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_RGBA32, 0);
+    SDL_Surface *src = (rgba != nullptr) ? rgba : surf;
+    int last_solid = src->h - 1;
+    bool found = false;
+    if (SDL_LockSurface(src) == 0) {
+        const auto *base = static_cast<const std::uint8_t *>(src->pixels);
+        const int min_y = std::max(0, src->h - 40);
+        for (int y = src->h - 1; y >= min_y; --y) {
+            const std::uint8_t *row = base + static_cast<std::size_t>(y) * static_cast<std::size_t>(src->pitch);
+            for (int x = 0; x < src->w; ++x) {
+                if (row[x * 4 + 3] > 24u) {
+                    last_solid = y;
+                    found = true;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+        SDL_UnlockSurface(src);
+    }
+    if (rgba != nullptr) SDL_FreeSurface(rgba);
+    if (!found) return 0;
+    return std::max(0, (src->h - 1) - last_solid);
+}
+
 bool is_event_cg_name(const std::string &lower_name) {
     if (lower_name.size() >= 2 && lower_name[0] == 'e' && std::isalpha(static_cast<unsigned char>(lower_name[1]))) {
         return true;
@@ -690,6 +721,7 @@ void VnEngine::restore_vram() {
             if (slot.texture != nullptr) SDL_SetTextureBlendMode(slot.texture, SDL_BLENDMODE_BLEND);
             slot.w = surf->w;
             slot.h = surf->h;
+            slot.bottom_pad = measure_surface_bottom_pad(surf);
             SDL_FreeSurface(surf);
         }
     }
@@ -849,6 +881,7 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
     if (surf == nullptr) return;
     SDL_Texture *tex = SDL_CreateTextureFromSurface(renderer_, surf);
     const int w = surf->w, h = surf->h;
+    const int bottom_pad = measure_surface_bottom_pad(surf);
     SDL_FreeSurface(surf);
     if (tex == nullptr) return;
     SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
@@ -858,13 +891,13 @@ void VnEngine::set_char(const std::string &name, int x, int y, int order, bool a
     for (CharSlot &slot : chars_) {
         if (char_slot_key(slot.file) == slot_key) {
             if (slot.texture != nullptr) SDL_DestroyTexture(slot.texture);
-            slot = CharSlot{key, tex, x, y, w, h, order, fade_t, x, y, x, y, -1.f, 0.5f, false};
+            slot = CharSlot{key, tex, x, y, w, h, bottom_pad, order, fade_t, x, y, x, y, -1.f, 0.5f, false};
             std::sort(chars_.begin(), chars_.end(),
                       [](const CharSlot &a, const CharSlot &b) { return a.order < b.order; });
             return;
         }
     }
-    chars_.push_back(CharSlot{key, tex, x, y, w, h, order, fade_t, x, y, x, y, -1.f, 0.5f, false});
+    chars_.push_back(CharSlot{key, tex, x, y, w, h, bottom_pad, order, fade_t, x, y, x, y, -1.f, 0.5f, false});
     std::sort(chars_.begin(), chars_.end(), [](const CharSlot &a, const CharSlot &b) { return a.order < b.order; });
 }
 
@@ -1136,7 +1169,7 @@ void VnEngine::run_until_pause() {
                     show_toast("Unread line — skip paused");
                 }
                 if (!voice_.empty()) play_voice(voice_);
-                else stop_voice();
+                else last_voice_dur_sec_ = 0.f;  // Let previous voice finish on narration without skewing sync
                 // Start typewriter clock on the first rendered frame AFTER audio starts playing.
                 line_start_elapsed_ = -1.f;
                 line_done_elapsed_ = -1.f;
@@ -1770,7 +1803,7 @@ void VnEngine::render(float elapsed, bool paused) {
             }
             SDL_SetTextureAlphaMod(slot.texture, alpha);
             const int cx = kScreenW / 2 + slot.x * kScreenW / 800 + cam_dx / 2;
-            const int dst_y = kScreenH - slot.h + slot.y * kScreenH / 600 + cam_dy / 2;
+            const int dst_y = kScreenH - slot.h + slot.bottom_pad + slot.y * kScreenH / 600 + cam_dy / 2;
             SDL_Rect dst{cx - slot.w / 2, dst_y, slot.w, slot.h};
             SDL_RenderCopy(renderer_, slot.texture, nullptr, &dst);
             ++i;

@@ -37,6 +37,7 @@ struct CharSlot {
     int y{};          // offset Y in 800x600 space
     int w{};
     int h{};
+    int bottom_pad{}; // Transparent rows below lowest visible pixel (keeps flat cut flush to bottom)
     int order{};
     float fade_start{-1.f};
     // Move / Leave animation
@@ -164,7 +165,12 @@ public:
     }
     void toggle_skip_mode() {
         skip_mode_ = !skip_mode_;
-        if (skip_mode_) auto_mode_ = false;
+        if (skip_mode_) {
+            auto_mode_ = false;
+            show_toast("Skip Mode: On", 1.2f);
+        } else {
+            show_toast("Skip Mode: Off", 1.2f);
+        }
     }
     void toggle_ui() { ui_hidden_ = !ui_hidden_; }
     void step_scenario(int delta);
