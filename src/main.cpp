@@ -32,7 +32,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.1.0";
+constexpr const char *kVersion = "1.1.1";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -680,6 +680,8 @@ int main(int, char **) {
     std::uint32_t movie_start_ms = 0;
     int movie_last_frame = -1;
     SDL_Texture *movie_tex = nullptr;
+    int movie_tex_w = 0;
+    int movie_tex_h = 0;
     Mix_Music *movie_audio = nullptr;
     Screen save_return_screen = Screen::Main;
     Screen settings_return_screen = Screen::Main;
@@ -697,6 +699,8 @@ int main(int, char **) {
             SDL_DestroyTexture(movie_tex);
             movie_tex = nullptr;
         }
+        movie_tex_w = 0;
+        movie_tex_h = 0;
         active_movie_idx = -1;
         movie_last_frame = -1;
     };
@@ -705,7 +709,6 @@ int main(int, char **) {
         vn.stop_audio();
         stop_movie();
         active_movie_idx = idx;
-        movie_start_ms = SDL_GetTicks();
         movie_last_frame = -1;
         const std::string audio_path = movies[static_cast<std::size_t>(idx)].dir + "/audio.ogg";
         movie_audio = Mix_LoadMUS(audio_path.c_str());
@@ -713,6 +716,8 @@ int main(int, char **) {
             vn.apply_volumes();
             Mix_PlayMusic(movie_audio, 0);
         }
+        // Start A/V clock after Mix_PlayMusic so Memory Stick buffering never desyncs frame 1.
+        movie_start_ms = SDL_GetTicks();
         screen = Screen::MoviePlayer;
         return true;
     };
@@ -1211,9 +1216,22 @@ int main(int, char **) {
                     std::snprintf(fpath, sizeof fpath, "%s/frames/%05d.jpg", mv.dir.c_str(), frame_idx);
                     SDL_Surface *surf = IMG_Load(fpath);
                     if (surf != nullptr) {
-                        if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
-                        movie_tex = SDL_CreateTextureFromSurface(renderer, surf);
+                        // Reuse ONE streaming texture for all frames to prevent PSP VRAM fragmentation.
+                        SDL_Surface *rgba = SDL_ConvertSurfaceFormat(surf, SDL_PIXELFORMAT_ABGR8888, 0);
                         SDL_FreeSurface(surf);
+                        if (rgba != nullptr) {
+                            if (movie_tex == nullptr || movie_tex_w != rgba->w || movie_tex_h != rgba->h) {
+                                if (movie_tex != nullptr) SDL_DestroyTexture(movie_tex);
+                                movie_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ABGR8888,
+                                                              SDL_TEXTUREACCESS_STREAMING, rgba->w, rgba->h);
+                                movie_tex_w = (movie_tex != nullptr) ? rgba->w : 0;
+                                movie_tex_h = (movie_tex != nullptr) ? rgba->h : 0;
+                            }
+                            if (movie_tex != nullptr) {
+                                SDL_UpdateTexture(movie_tex, nullptr, rgba->pixels, rgba->pitch);
+                            }
+                            SDL_FreeSurface(rgba);
+                        }
                     }
                     movie_last_frame = frame_idx;
                 }
@@ -1223,15 +1241,14 @@ int main(int, char **) {
                     SDL_Rect full{0, 0, kScreenW, kScreenH};
                     SDL_RenderCopy(renderer, movie_tex, nullptr, &full);
                 }
-                if (dt_ms < 2600u) {
-                    lr::ui_fill_round_rect(renderer, kScreenW - 188, kScreenH - 22, 178, 16, 8, {16, 20, 42, 180});
-                    char mlabel[64];
-                    std::snprintf(mlabel, sizeof mlabel, "%s  ·  Back: Exit", mv.title.c_str());
-                    lr::soft_text().draw_center(kScreenW - 99, kScreenH - 20, mlabel, {246, 248, 255, 255}, 9,
-                                                lr::FontKind::Body);
+                if (dt_ms < 2800u) {
+                    lr::ui_fill_round_rect(renderer, kScreenW - 196, kScreenH - 24, 188, 20, 10, {16, 20, 42, 205});
+                    lr::ui_draw_prompt_bar_center(renderer, kScreenW - 102, kScreenH - 14, {
+                        {bind_to_icon(ctrl_prefs.cancel), "Exit Movie"},
+                    }, {246, 248, 255, 255}, 10, 10);
                 }
                 SDL_RenderPresent(renderer);
-                SDL_Delay(16);
+                SDL_Delay(8);
                 continue;
             }
         }
@@ -1270,7 +1287,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.1.0",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.1.1",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill

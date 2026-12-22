@@ -39,7 +39,7 @@ def convert_one(src_mpg: Path, dest_dir: Path, fps: int) -> None:
         check=True,
     )
     subprocess.run(
-        ["ffmpeg", "-y", "-i", str(src_mpg), "-vn", "-c:a", "libvorbis", "-q:a", "4", str(audio_ogg)],
+        ["ffmpeg", "-y", "-i", str(src_mpg), "-vn", "-ar", "44100", "-ac", "2", "-c:a", "libvorbis", "-q:a", "4", str(audio_ogg)],
         check=True,
     )
     frame_count = len(list(frames_dir.glob("*.jpg")))

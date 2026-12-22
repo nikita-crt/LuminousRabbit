@@ -17,16 +17,143 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import urllib.request
+import webbrowser
+import zipfile
 from pathlib import Path
 from typing import Callable, Optional
+
+APP_VERSION = "1.1.1"
+GITHUB_REPO = "nikita-crt/LuminousRabbit"
+RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
+
+
+def _parse_version(tag: str) -> tuple[int, ...]:
+    nums = [int(x) for x in re.findall(r"\d+", tag)]
+    return tuple(nums) if nums else (0,)
+
+
+def check_latest_release(timeout: float = 8.0) -> Optional[dict]:
+    """Return {'tag', 'zip_url', 'eboot_url', 'html_url', 'is_newer'} or None if offline."""
+    req = urllib.request.Request(
+        RELEASES_API_URL,
+        headers={"Accept": "application/vnd.github+json", "User-Agent": f"LuminousRabbitSetup/{APP_VERSION}"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    tag = str(data.get("tag_name", "")).strip()
+    if not tag:
+        return None
+    zip_url = None
+    eboot_url = None
+    for asset in data.get("assets", []):
+        name = str(asset.get("name", ""))
+        url = asset.get("browser_download_url")
+        if name.endswith(".zip") and "Windows" in name:
+            zip_url = url
+        elif name == "EBOOT.PBP":
+            eboot_url = url
+    return {
+        "tag": tag,
+        "zip_url": zip_url,
+        "eboot_url": eboot_url,
+        "html_url": data.get("html_url") or RELEASES_PAGE_URL,
+        "is_newer": _parse_version(tag) > _parse_version(APP_VERSION),
+    }
+
+
+def download_file(url: str, dest: Path, progress: Callable[[float, str], None], label: str) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": f"LuminousRabbitSetup/{APP_VERSION}"})
+    with urllib.request.urlopen(req, timeout=30) as resp, dest.open("wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        got = 0
+        last_ui = time.monotonic()
+        while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            got += len(chunk)
+            now = time.monotonic()
+            if now - last_ui >= 0.15 or (total > 0 and got >= total):
+                last_ui = now
+                if total > 0:
+                    progress(got / total, f"{label} ({got / (1024 * 1024):.1f} / {total / (1024 * 1024):.1f} MB)...")
+                else:
+                    progress(0.5, f"{label} ({got / (1024 * 1024):.1f} MB)...")
+
+
+def apply_windows_update(
+    info: dict,
+    progress: Callable[[float, str], None],
+    log: Callable[[str], None],
+) -> bool:
+    """Downloads latest release bundle, updates EBOOT.PBP/pc_bin, and self-replaces frozen .exe.
+
+    Returns True if the app should exit so the batch swap script can relaunch the new .exe.
+    """
+    zip_url = info.get("zip_url")
+    if not zip_url:
+        webbrowser.open(info.get("html_url") or RELEASES_PAGE_URL)
+        return False
+
+    base = app_dir()
+    upd_root = Path(tempfile.gettempdir()) / "luminous_rabbit_update"
+    if upd_root.exists():
+        shutil.rmtree(upd_root, ignore_errors=True)
+    upd_root.mkdir(parents=True, exist_ok=True)
+    zip_path = upd_root / "update.zip"
+    extract_dir = upd_root / "extracted"
+
+    log(f"Downloading {info['tag']}...")
+    download_file(zip_url, zip_path, progress, f"Downloading {info['tag']}")
+    progress(0.95, "Extracting update...")
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        zf.extractall(extract_dir)
+
+    # Update companion files immediately (EBOOT.PBP, pc_bin/ LuminousRabbit.exe + DLLs).
+    for item in extract_dir.iterdir():
+        if item.name.lower() == "luminousrabbitsetup.exe":
+            continue
+        dst = base / item.name
+        if item.is_dir():
+            if dst.exists():
+                shutil.rmtree(dst, ignore_errors=True)
+            shutil.copytree(item, dst)
+            log(f"Updated folder: {item.name}/")
+        else:
+            shutil.copy2(item, dst)
+            log(f"Updated file: {item.name}")
+
+    new_setup = extract_dir / "LuminousRabbitSetup.exe"
+    if getattr(sys, "frozen", False) and os.name == "nt" and new_setup.is_file():
+        cur_exe = Path(sys.executable).resolve()
+        bat = upd_root / "swap_and_launch.bat"
+        bat.write_text(
+            "@echo off\r\n"
+            "timeout /t 2 /nobreak >nul\r\n"
+            f'move /Y "{new_setup}" "{cur_exe}" >nul\r\n'
+            f'start "" "{cur_exe}"\r\n'
+            'del "%~f0"\r\n',
+            encoding="utf-8",
+        )
+        subprocess.Popen(["cmd", "/c", str(bat)], creationflags=0x08000000)  # CREATE_NO_WINDOW
+        log(f"Relaunching LuminousRabbitSetup.exe ({info['tag']})...")
+        return True
+
+    progress(1.0, f"Updated files to {info['tag']}!")
+    return False
 
 
 def resource_dir() -> Path:
@@ -440,8 +567,109 @@ def launch_gui() -> int:
 
     title_box = tk.Frame(banner, bg=HEADER)
     title_box.pack(side="left", pady=14)
-    tk.Label(title_box, text="Luminous Rabbit Setup", font=("Segoe UI", 17, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
+    tk.Label(title_box, text=f"Luminous Rabbit Setup  v{APP_VERSION}", font=("Segoe UI", 16, "bold"), fg="#FFFFFF", bg=HEADER).pack(anchor="w")
     tk.Label(title_box, text="Prepare your legal PC copy for PSP, PPSSPP & Windows  ·  18+ / NSFW", font=("Segoe UI", 9), fg="#E6F0FF", bg=HEADER).pack(anchor="w")
+
+    latest_info: dict = {"data": None}
+    busy = {"running": False}
+
+    def run_update_check(silent: bool = False) -> None:
+        if not silent:
+            btn_update.configure(text="Checking...", state="disabled")
+
+        def worker() -> None:
+            try:
+                info = check_latest_release()
+            except Exception as exc:
+                info = None
+                if not silent:
+                    root.after(0, lambda: (
+                        btn_update.configure(text="Check Updates", state="normal"),
+                        messagebox.showwarning("Updater", f"Could not check GitHub Releases:\n{exc}"),
+                    ))
+                return
+            if info is None:
+                if not silent:
+                    root.after(0, lambda: btn_update.configure(text="Check Updates", state="normal"))
+                return
+            latest_info["data"] = info
+
+            def ui_update() -> None:
+                if info["is_newer"]:
+                    btn_update.configure(
+                        text=f"Update -> {info['tag']}",
+                        bg=MINT,
+                        activebackground="#24805F",
+                        fg="#FFFFFF",
+                        state="normal",
+                    )
+                    append_log(f"Update available: {info['tag']} (current: v{APP_VERSION})")
+                else:
+                    btn_update.configure(text="Up to date!", bg="#3668B8", fg="#FFFFFF", state="normal")
+                    if not silent:
+                        messagebox.showinfo("Updater", f"You're already on the latest version (v{APP_VERSION})!")
+
+            root.after(0, ui_update)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_update_click() -> None:
+        if busy["running"]:
+            return
+        info = latest_info.get("data")
+        if info is None or not info.get("is_newer"):
+            run_update_check(silent=False)
+            return
+        if not messagebox.askyesno(
+            "Update Luminous Rabbit",
+            f"Download and install {info['tag']}?\n\n"
+            "Updates EBOOT.PBP, LuminousRabbit.exe, and this Setup app automatically.",
+        ):
+            return
+        if os.name != "nt" or not getattr(sys, "frozen", False):
+            webbrowser.open(info.get("html_url") or RELEASES_PAGE_URL)
+            return
+        busy["running"] = True
+        btn_update.configure(state="disabled", text="Updating...")
+        btn_go.configure(state="disabled")
+
+        def worker() -> None:
+            try:
+                should_exit = apply_windows_update(info, set_progress, append_log)
+                if should_exit:
+                    root.after(0, root.destroy)
+                else:
+                    root.after(0, lambda: (
+                        busy.__setitem__("running", False),
+                        btn_go.configure(state="normal"),
+                        btn_update.configure(text="Up to date!", state="normal"),
+                    ))
+            except Exception as exc:
+                root.after(0, lambda: (
+                    busy.__setitem__("running", False),
+                    btn_go.configure(state="normal"),
+                    btn_update.configure(text=f"Update -> {info['tag']}", state="normal"),
+                    append_log(f"UPDATE ERROR: {exc}"),
+                    messagebox.showerror("Update Failed", str(exc)),
+                ))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    btn_update = tk.Button(
+        banner,
+        text="Check Updates",
+        command=on_update_click,
+        bg="#3668B8",
+        activebackground="#2B569C",
+        fg="#FFFFFF",
+        activeforeground="#FFFFFF",
+        font=("Segoe UI", 8, "bold"),
+        relief="flat",
+        padx=10,
+        pady=5,
+        cursor="hand2",
+    )
+    btn_update.pack(side="right", padx=(8, 18), pady=22)
 
     # Main white glass card
     card = tk.Frame(root, bg=CARD, highlightbackground=BORDER, highlightthickness=1)
@@ -455,7 +683,6 @@ def launch_gui() -> int:
     game_check_var = tk.StringVar(value="")
 
     cancel_event = threading.Event()
-    busy = {"running": False}
 
     def update_game_status(*_args) -> None:
         p = Path(game_var.get().strip())
@@ -629,6 +856,7 @@ def launch_gui() -> int:
 
     tk.Label(root, text="No game files are included or uploaded  ·  Luminous Rabbit is open-source (MIT)", font=("Segoe UI", 8), fg=MUTED, bg=BG).pack(pady=(0, 8))
 
+    root.after(800, lambda: run_update_check(silent=True))
     root.mainloop()
     return 0
 
