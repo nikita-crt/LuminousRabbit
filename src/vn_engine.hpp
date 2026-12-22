@@ -51,7 +51,7 @@ struct SaveState {
     std::vector<int> flags;
 };
 
-constexpr int kSaveSlotCount = 6;
+constexpr int kSaveSlotCount = 36;
 
 class VnEngine {
 public:

@@ -103,7 +103,7 @@
   - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), host Linux (0 warnings) y capturas `v7_01_settings.png` y `v7_02_controls.png`.
 - **Menú de Pausa y Guardado / Carga de 6 slots (`v0.8.0`, 2026-12-21)**:
   - `src/vn_engine.hpp` / `src/vn_engine.cpp` + `src/main.cpp`:
-    - **6 slots manuales** (`data/save_1.dat`..`data/save_6.dat`) además del auto-guardado `data/save.dat`.
+    - **36 slots manuales** en 6 páginas × 6 (`data/save_1.dat`..`data/save_36.dat`, `L`/`R` o `Q`/`E` para cambiar de página) además del auto-guardado `data/save.dat`.
     - Cada slot guarda escenario, `pc`, banderas de ruta (`F <id>`), fecha/hora real (`YYYY-MM-DD HH:MM`), personaje y extracto de la línea.
     - **Menú de Pausa en juego** (al pulsar `Back`/`O`/`Esc`): `Resume`, `Save Game`, `Load Game`, `Backlog (Log)`, `Title Screen`.
     - Botón **`Load Game`** añadido en la pantalla de inicio y aviso visual (`Saved to Slot N!` / `Deleted Slot N`) en la cuadrícula 2×3.

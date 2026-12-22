@@ -29,7 +29,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.8.0";
+constexpr const char *kVersion = "0.8.1";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -538,6 +538,7 @@ int main(int, char **) {
     int ctrl_sel = 0;
     int pause_sel = 0;
     int slot_sel = 0;
+    int slot_page = 0;
     bool save_mode = false;
     Screen save_return_screen = Screen::Main;
     std::string save_toast;
@@ -673,30 +674,34 @@ int main(int, char **) {
                 }
             }
         } else if (screen == Screen::SaveLoad) {
+            constexpr int kPerPage = 6;
+            constexpr int kPageCount = lr::kSaveSlotCount / kPerPage;
             const int col = slot_sel % 2;
             const int row = slot_sel / 2;
             if (pressed & (kBtnLeft | kBtnRight)) slot_sel = row * 2 + (col ^ 1);
             if (pressed & kBtnUp) slot_sel = ((row + 2) % 3) * 2 + col;
             if (pressed & kBtnDown) slot_sel = ((row + 1) % 3) * 2 + col;
+            if (pressed & kBtnL) slot_page = (slot_page + kPageCount - 1) % kPageCount;
+            if (pressed & kBtnR) slot_page = (slot_page + 1) % kPageCount;
+            const int active_slot = slot_page * kPerPage + slot_sel + 1;
             if (pressed & kBtnSquare) {
-                if (vn.delete_slot(slot_sel + 1)) {
-                    save_toast = "Deleted Slot " + std::to_string(slot_sel + 1);
+                if (vn.delete_slot(active_slot)) {
+                    save_toast = "Deleted Slot " + std::to_string(active_slot);
                     save_toast_until = elapsed + 2.0f;
                 }
             }
             if (pressed & act_ok) {
-                const int slot = slot_sel + 1;
                 if (save_mode) {
-                    if (vn.save_slot(slot)) {
-                        save_toast = "Saved to Slot " + std::to_string(slot) + "!";
+                    if (vn.save_slot(active_slot)) {
+                        save_toast = "Saved to Slot " + std::to_string(active_slot) + "!";
                         save_toast_until = elapsed + 2.0f;
                     }
                 } else {
                     vn.stop_audio();
-                    if (vn.load_slot(slot)) {
+                    if (vn.load_slot(active_slot)) {
                         screen = Screen::Playing;
                     } else {
-                        save_toast = "Slot " + std::to_string(slot) + " is empty";
+                        save_toast = "Slot " + std::to_string(active_slot) + " is empty";
                         save_toast_until = elapsed + 1.8f;
                     }
                 }
@@ -934,7 +939,7 @@ int main(int, char **) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v0.8.0",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v0.8.1",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -965,16 +970,30 @@ int main(int, char **) {
 
             draw_footer(renderer, "D-Pad: Move    Confirm: Open    START: Museum", kVersion);
         } else if (screen == Screen::SaveLoad) {
+            constexpr int kPerPage = 6;
+            constexpr int kPageCount = lr::kSaveSlotCount / kPerPage;
             draw_title(24, 8, save_mode ? "Save Game" : "Load Game");
             if (!save_toast.empty() && elapsed < save_toast_until) {
                 lr::ui_fill_round_rect(renderer, 300, 12, 158, 20, 10, t.mint);
                 st.draw_center(379, 15, save_toast, {255, 255, 255, 255}, 10, lr::FontKind::Body);
             } else {
-                draw_subtitle(26, 32, save_mode ? "Choose a slot to save your progress" : "Select a saved slot to continue",
-                              t.light_ui ? Color{242, 248, 255, 255} : t.muted);
+                // Sleek page pill + dots on the top right (36 slots = 6 pages x 6)
+                char pg_lbl[32];
+                std::snprintf(pg_lbl, sizeof pg_lbl, "Page %d / %d", slot_page + 1, kPageCount);
+                lr::ui_fill_round_rect(renderer, 306, 12, 152, 20, 10, t.footer_bg);
+                st.draw(320, 15, pg_lbl, t.footer_text, 10, lr::FontKind::Body);
+                for (int p = 0; p < kPageCount; ++p) {
+                    const int dx = 398 + p * 9;
+                    lr::ui_fill_circle(renderer, dx, 22, (p == slot_page) ? 3 : 2,
+                                       (p == slot_page) ? t.gold : Color{180, 198, 230, 145});
+                }
             }
+            draw_subtitle(26, 32, save_mode ? "Choose a slot to save  (36 slots total)"
+                                            : "Select a saved slot to continue  (36 slots)",
+                          t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
-            for (int i = 0; i < lr::kSaveSlotCount; ++i) {
+            for (int i = 0; i < kPerPage; ++i) {
+                const int slot_num = slot_page * kPerPage + i + 1;
                 const int col = i % 2;
                 const int row = i / 2;
                 const int sx = 22 + col * 224;
@@ -982,14 +1001,14 @@ int main(int, char **) {
                 const bool sel = (i == slot_sel);
 
                 lr::SaveState meta;
-                const bool used = vn.read_slot_meta(i + 1, meta);
+                const bool used = vn.read_slot_meta(slot_num, meta);
                 const Color accent = used ? (save_mode ? t.mint : t.accent) : t.btn_border_idle;
                 const Color body = sel ? (t.light_ui ? Color{255, 255, 255, 250} : Color{42, 46, 88, 244}) : t.panel_bg;
 
                 lr::ui_draw_double_card(renderer, sx, sy, 212, 54, 10, body, sel ? accent : t.btn_border_idle,
                                         sel ? Color{accent.r, accent.g, accent.b, 92} : t.panel_inner, t.panel_shadow);
                 char slot_lbl[24];
-                std::snprintf(slot_lbl, sizeof slot_lbl, "Slot %d", i + 1);
+                std::snprintf(slot_lbl, sizeof slot_lbl, "Slot %02d", slot_num);
                 if (sel) {
                     lr::ui_draw_ribbon_bow(renderer, sx + 16, sy + 13, accent,
                                            t.light_ui ? Color{255, 255, 255, 255} : t.gold);
@@ -1012,8 +1031,8 @@ int main(int, char **) {
                 }
             }
 
-            draw_footer(renderer, save_mode ? "D-Pad: Select    Confirm: Save    Square: Delete    Back: Return"
-                                            : "D-Pad: Select    Confirm: Load    Square: Delete    Back: Return");
+            draw_footer(renderer, save_mode ? "Confirm: Save    Square: Delete    L / R: Page    Back: Return"
+                                            : "Confirm: Load    Square: Delete    L / R: Page    Back: Return");
         } else if (screen == Screen::Museum) {
             draw_title(24, 10, "Digital Museum");
             draw_subtitle(26, 34, "No game files bundled  ·  local PC data only",
