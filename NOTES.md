@@ -67,4 +67,11 @@
   - `tools/kag_compile.py`: `ATTR_RE` ya no corta valores sin comillas en espacios de ancho completo (`\u3000`), así que las opciones de `@AddSelect` ahora conservan el texto completo (`"Knock on the door."`, `"Leave her alone for now."`).
   - `src/vn_engine.cpp`: el texto de ayuda `"Up/Dn: Choose   X: Confirm"` en elecciones ahora permanece siempre visible.
   - Verificado: `build/EBOOT.PBP` (`4.0 MB`, 0 warnings), host Linux (0 warnings) y 5 capturas de gameplay (`00_z001` diálogo, `Backlog`, elecciones en `Night Rabbit` y `Sora Sky 8-Bit`).
+- **Rediseño visual "Anime 2000s Cute / Lolita Summer" (`v0.5.0`, 2026-12-21)**:
+  - `src/soft_ui.hpp` / `src/soft_ui.cpp` + `src/fonts_embedded.h`: integrada **`SDL2_ttf` (`libSDL2_ttf.a` + `harfbuzz` + `freetype` + `bz2`)** con fuentes libres embebidas (`Open Sans Regular` SIL OFL para texto suave de diálogo/UI y `Bitstream Vera Serif` para títulos elegantes), caché de texturas para 60 fps fluidos en PSP, ajuste de línea por píxeles y primitivas redondeadas (doble borde de encaje, moños minimalistas, diamantes perlados y separadores punteados).
+  - `src/theme.cpp`: ambos temas refinados sin estética 8-bit:
+    - **`Sora Summer`** (predeterminado): cielo azul cobalto → perla liso, nubes mullidas con sombra lavanda, tarjetas blanco marfil translúcido con doble borde azul cielo y acentos de cinta carbón.
+    - **`Twilight Lace`**: crepúsculo índigo → ciruela wisteria con halo de luna, tarjetas de cristal nocturno y acentos oro champán.
+  - `src/music_player.cpp` + `src/vn_engine.cpp` + `src/main.cpp`: todo el launcher, Museo Digital, reproductor **Summer Piano Player**, caja de diálogo, menú de elecciones y `Backlog` unificados con esta estética suave y fuentes TrueType.
+  - Verificado: `build/EBOOT.PBP` (`6.3 MB`, 0 warnings), host Linux (0 warnings), `PPSSPPHeadless` limpio y 11 capturas de UI y gameplay revisadas.
 - Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y probar en PSP real / preparar release.

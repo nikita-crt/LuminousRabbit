@@ -1,6 +1,8 @@
 #pragma once
 // UI appearance themes for Luminous Rabbit (PSP 480x272 & host).
-// 100% procedural SDL2 art (zero copyrighted assets bundled).
+// Smooth late-2000s anime VN / lolita summer elegance. Zero copyrighted assets bundled.
+
+#include "soft_ui.hpp"
 
 #include <SDL2/SDL.h>
 
@@ -10,13 +12,11 @@
 
 namespace lr {
 
-struct UiColor {
-    std::uint8_t r, g, b, a;
-};
+using UiColor = Rgba;
 
 enum class ThemeId {
-    NightRabbit = 0,
-    SoraSky8Bit = 1,
+    NightRabbit = 0,  // Twilight Lace
+    SoraSky8Bit = 1,  // Sora Summer
 };
 
 struct StarPoint {
@@ -44,18 +44,23 @@ struct UiTheme {
     UiColor warn_bg;
 
     UiColor panel_bg;
+    UiColor panel_inner;
+    UiColor panel_shadow;
     UiColor btn_bg;
     UiColor btn_sel_bg;
     UiColor btn_stripe_idle;
     UiColor btn_border_idle;
     UiColor list_sel_bg;
     UiColor divider;
+    UiColor pearl;
     UiColor preview_bg;
     UiColor footer_bg;
     UiColor footer_text;
     UiColor footer_ver;
     UiColor logo_card_bg;
     UiColor logo_card_border;
+    UiColor ribbon_wing;
+    UiColor ribbon_center;
 };
 
 const UiTheme &get_theme(ThemeId id);

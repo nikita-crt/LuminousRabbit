@@ -1,0 +1,88 @@
+#pragma once
+// Soft TrueType font cache (SDL2_ttf) and late-2000s anime VN rounded/lace UI primitives
+// for Luminous Rabbit (PSP 480x272 & host). Contains zero copyrighted assets.
+
+#include <SDL2/SDL.h>
+#include <SDL2/SDL_ttf.h>
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace lr {
+
+struct Rgba {
+    std::uint8_t r, g, b, a;
+};
+
+enum class FontKind {
+    Body = 0,   // Open Sans Regular (soft, airy reading)
+    Title = 1,  // Bitstream Vera Serif (delicate late-2000s VN heading)
+};
+
+struct TextCacheKey {
+    std::string text;
+    int size;
+    FontKind kind;
+    std::uint32_t color;
+
+    bool operator<(const TextCacheKey &o) const {
+        if (kind != o.kind) return kind < o.kind;
+        if (size != o.size) return size < o.size;
+        if (color != o.color) return color < o.color;
+        return text < o.text;
+    }
+};
+
+struct CachedGlyph {
+    SDL_Texture *tex{};
+    int w{};
+    int h{};
+};
+
+class SoftText {
+public:
+    SoftText();
+    ~SoftText();
+
+    bool init(SDL_Renderer *renderer);
+    void shutdown();
+    void clear_cache();
+
+    [[nodiscard]] bool ready() const { return ready_; }
+
+    int measure_width(const std::string &text, int size, FontKind kind = FontKind::Body);
+    void draw(int x, int y, const std::string &text, Rgba col, int size = 11, FontKind kind = FontKind::Body);
+    void draw_shadow(int x, int y, const std::string &text, Rgba col, Rgba shadow, int size = 11,
+                     FontKind kind = FontKind::Body);
+    void draw_center(int cx, int y, const std::string &text, Rgba col, int size = 11, FontKind kind = FontKind::Body);
+
+    std::vector<std::string> wrap_px(const std::string &text, int max_w, int size = 11,
+                                     FontKind kind = FontKind::Body);
+
+private:
+    TTF_Font *get_font(int size, FontKind kind);
+    const CachedGlyph *get_cached(const std::string &text, int size, FontKind kind, Rgba col);
+
+    SDL_Renderer *renderer_{};
+    bool ready_{};
+    std::map<std::pair<int, FontKind>, TTF_Font *> fonts_;
+    std::map<TextCacheKey, CachedGlyph> cache_;
+};
+
+// Shared global soft text instance owned by main() (available to Theme, MusicPlayer, and VnEngine).
+SoftText &soft_text();
+
+// Smooth rounded & delicate late-2000s anime VN / lolita lace primitives.
+void ui_fill(SDL_Renderer *r, int x, int y, int w, int h, Rgba c);
+void ui_fill_circle(SDL_Renderer *r, int cx, int cy, int rad, Rgba c);
+void ui_fill_round_rect(SDL_Renderer *r, int x, int y, int w, int h, int rad, Rgba c);
+void ui_stroke_round_rect(SDL_Renderer *r, int x, int y, int w, int h, int rad, Rgba c);
+void ui_draw_diamond(SDL_Renderer *r, int cx, int cy, int rad, Rgba c);
+void ui_draw_ribbon_bow(SDL_Renderer *r, int cx, int cy, Rgba wing, Rgba center);
+void ui_draw_lace_divider(SDL_Renderer *r, int x, int y, int w, Rgba line_col, Rgba pearl_col);
+void ui_draw_double_card(SDL_Renderer *r, int x, int y, int w, int h, int rad, Rgba bg, Rgba outer, Rgba inner,
+                         Rgba shadow);
+
+}  // namespace lr

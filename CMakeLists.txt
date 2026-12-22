@@ -10,16 +10,21 @@ add_executable(${PROJECT_NAME}
     src/main.cpp
     src/museum.cpp
     src/music_player.cpp
+    src/soft_ui.cpp
     src/theme.cpp
     src/vn_engine.cpp
 )
 
 target_compile_options(${PROJECT_NAME} PRIVATE -O2 -Wall -Wextra)
 target_link_libraries(${PROJECT_NAME} PRIVATE
+    SDL2_ttf
     SDL2_image
     SDL2_mixer
     SDL2::SDL2main
     SDL2::SDL2
+    harfbuzz
+    freetype
+    bz2
     jpeg
     png16
     z
@@ -27,6 +32,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     vorbis
     ogg
     modplug
+    pthread
     m
 )
 

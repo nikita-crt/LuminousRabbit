@@ -1,10 +1,10 @@
 // Luminous Rabbit — PSP Launcher, VN Runtime & Live Digital Museum (480x272)
-// For Yosuga no Sora (PC, KiriKiri 2). Contains NO game assets.
+// Soft late-2000s anime VN / lolita summer elegance. Contains NO game assets.
 
-#include "font8x8.h"
 #include "logo_data.h"
 #include "museum.hpp"
 #include "music_player.hpp"
+#include "soft_ui.hpp"
 #include "theme.hpp"
 #include "vn_engine.hpp"
 
@@ -29,7 +29,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.4.0";
+constexpr const char *kVersion = "0.5.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
@@ -39,7 +39,7 @@ enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings };
 struct RoomInfo {
     const char *title;
     const char *subtitle;
-    int accent_slot;  // 0=accent, 1=lavender, 2=gold, 3=mint, 4=orange/accent, 5=pink/lavender
+    int accent_slot;
     const char *body[8];
     int line_count;
 };
@@ -63,14 +63,14 @@ static const RoomInfo kRooms[] = {
     },
     {
         "Music & SFX",
-        "2000s piano player",
+        "Summer piano player",
         1,
         {},
         0,
     },
     {
         "Gallery",
-        "BG/CG & sprite viewer",
+        "BG / CG & sprite viewer",
         2,
         {},
         0,
@@ -112,8 +112,8 @@ Color room_accent(int slot) {
     case 1: return t.lavender;
     case 2: return t.gold;
     case 3: return t.mint;
-    case 4: return t.light_ui ? Color{216, 118, 42, 255} : Color{255, 168, 108, 255};
-    case 5: return t.light_ui ? Color{206, 86, 146, 255} : Color{255, 136, 186, 255};
+    case 4: return t.light_ui ? Color{208, 122, 68, 255} : Color{248, 186, 134, 255};
+    case 5: return t.light_ui ? Color{204, 102, 148, 255} : Color{246, 162, 198, 255};
     default: return t.accent;
     }
 }
@@ -190,76 +190,46 @@ std::string truncate_str(const std::string &s, std::size_t max_len) {
     return s.substr(0, max_len - 2) + "..";
 }
 
-void set_color(SDL_Renderer *r, Color c) { SDL_SetRenderDrawColor(r, c.r, c.g, c.b, c.a); }
-
-void fill_rect(SDL_Renderer *r, int x, int y, int w, int h, Color c) {
-    SDL_Rect rect{x, y, w, h};
-    set_color(r, c);
-    SDL_RenderFillRect(r, &rect);
+void draw_title(int x, int y, const char *text) {
+    lr::soft_text().draw_shadow(x, y, text, g_theme->title_text, g_theme->title_shadow, 19, lr::FontKind::Title);
 }
 
-void stroke_rect(SDL_Renderer *r, int x, int y, int w, int h, Color c) {
-    SDL_Rect rect{x, y, w, h};
-    set_color(r, c);
-    SDL_RenderDrawRect(r, &rect);
-}
-
-void draw_text(SDL_Renderer *r, int x, int y, const char *text, Color c, int scale = 1) {
-    set_color(r, c);
-    int cx = x;
-    for (const char *p = text; *p != '\0'; ++p) {
-        const unsigned char ch = static_cast<unsigned char>(*p);
-        if (ch == '\n') {
-            cx = x;
-            y += 10 * scale;
-            continue;
-        }
-        if (ch >= 32 && ch <= 126) {
-            const std::uint8_t *glyph = kFont8x8[ch - 32];
-            for (int row = 0; row < 8; ++row) {
-                const std::uint8_t bits = glyph[row];
-                if (!bits) continue;
-                for (int col = 0; col < 8; ++col) {
-                    if (bits & (0x80u >> col)) {
-                        SDL_Rect px{cx + col * scale, y + row * scale, scale, scale};
-                        SDL_RenderFillRect(r, &px);
-                    }
-                }
-            }
-        }
-        cx += 8 * scale;
-    }
-}
-
-void draw_title(SDL_Renderer *r, int x, int y, const char *text, int scale = 2) {
-    if (g_theme->title_shadow.a > 0) draw_text(r, x + 1, y + 1, text, g_theme->title_shadow, scale);
-    draw_text(r, x, y, text, g_theme->title_text, scale);
-}
-
-void draw_subtitle(SDL_Renderer *r, int x, int y, const char *text, Color c) {
-    if (g_theme->light_ui) draw_text(r, x + 1, y + 1, text, {22, 48, 108, 170}, 1);
-    draw_text(r, x, y, text, c, 1);
+void draw_subtitle(int x, int y, const char *text, Color c) {
+    const Color shadow = g_theme->light_ui ? Color{28, 58, 128, 155} : Color{12, 12, 28, 150};
+    lr::soft_text().draw_shadow(x, y, text, c, shadow, 11, lr::FontKind::Body);
 }
 
 void draw_button(SDL_Renderer *r, int x, int y, int w, int h, const char *label, bool selected, Color accent) {
     const auto &t = *g_theme;
-    const Color body = selected ? t.btn_sel_bg : t.btn_bg;
-    const Color label_c = selected ? (t.light_ui ? Color{255, 255, 255, 255} : t.text) : t.muted;
-    fill_rect(r, x, y, w, h, body);
-    fill_rect(r, x, y, 4, h, selected ? (t.light_ui ? Color{255, 255, 255, 255} : accent) : t.btn_stripe_idle);
-    stroke_rect(r, x, y, w, h, selected ? accent : t.btn_border_idle);
-    draw_text(r, x + 14, y + (h - 8) / 2, label, label_c, 1);
+    const Color bg = selected ? t.btn_sel_bg : t.btn_bg;
+    const Color outer = selected ? (t.light_ui ? Color{255, 255, 255, 235} : accent) : t.btn_border_idle;
+    const Color inner = selected ? Color{255, 255, 255, 110} : t.panel_inner;
+    const Color label_c = selected ? Color{255, 255, 255, 255} : t.text;
+
+    lr::ui_draw_double_card(r, x, y, w, h, 10, bg, outer, inner, t.panel_shadow);
+    if (selected) {
+        lr::ui_draw_ribbon_bow(r, x + 16, y + h / 2, Color{255, 255, 255, 225},
+                               t.light_ui ? Color{198, 222, 255, 255} : t.gold);
+    } else {
+        lr::ui_draw_diamond(r, x + 16, y + h / 2, 3, t.btn_stripe_idle);
+    }
+    lr::soft_text().draw(x + 28, y + (h - 15) / 2, label, label_c, 12, lr::FontKind::Body);
 }
 
 void draw_room_card(SDL_Renderer *r, int x, int y, int w, int h, const RoomInfo &room, bool selected) {
     const auto &t = *g_theme;
     const Color accent = room_accent(room.accent_slot);
-    const Color body = selected ? (t.light_ui ? Color{255, 255, 255, 248} : Color{34, 42, 78, 245}) : t.panel_bg;
-    fill_rect(r, x, y, w, h, body);
-    fill_rect(r, x, y, w, 4, accent);
-    stroke_rect(r, x, y, w, h, selected ? accent : t.btn_border_idle);
-    draw_text(r, x + 10, y + 14, room.title, t.text, 1);
-    draw_text(r, x + 10, y + 30, room.subtitle, t.muted, 1);
+    const Color body = selected ? (t.light_ui ? Color{255, 255, 255, 248} : Color{40, 44, 86, 242}) : t.panel_bg;
+    lr::ui_draw_double_card(r, x, y, w, h, 10, body, selected ? accent : t.btn_border_idle,
+                            selected ? Color{accent.r, accent.g, accent.b, 90} : t.panel_inner, t.panel_shadow);
+    if (selected) {
+        lr::ui_draw_ribbon_bow(r, x + w - 18, y + 16, accent,
+                               t.light_ui ? Color{255, 255, 255, 255} : t.gold);
+    } else {
+        lr::ui_draw_diamond(r, x + w - 16, y + 16, 3, accent);
+    }
+    lr::soft_text().draw(x + 14, y + 9, room.title, t.text, 13, lr::FontKind::Title);
+    lr::soft_text().draw(x + 14, y + 29, room.subtitle, t.muted, 10, lr::FontKind::Body);
 }
 
 void draw_fit_texture(SDL_Renderer *r, SDL_Texture *tex, int tw, int th, int bx, int by, int bw, int bh) {
@@ -274,30 +244,36 @@ void draw_fit_texture(SDL_Renderer *r, SDL_Texture *tex, int tw, int th, int bx,
 
 void draw_scrollbar(SDL_Renderer *r, int x, int y, int h, int count, int scroll, int visible) {
     if (count <= visible) return;
-    fill_rect(r, x, y, 3, h, g_theme->divider);
-    const int thumb_h = std::max(10, h * visible / count);
+    lr::ui_fill_round_rect(r, x, y, 4, h, 2, g_theme->divider);
+    const int thumb_h = std::max(12, h * visible / count);
     const int max_scroll = count - visible;
     const int thumb_y = y + (h - thumb_h) * scroll / max_scroll;
-    fill_rect(r, x, thumb_y, 3, thumb_h, g_theme->accent);
+    lr::ui_fill_round_rect(r, x, thumb_y, 4, thumb_h, 2, g_theme->accent);
 }
 
-void draw_footer(SDL_Renderer *r, int x, const char *text, const char *ver = nullptr) {
-    fill_rect(r, 0, kScreenH - 22, kScreenW, 22, g_theme->footer_bg);
-    draw_text(r, x, kScreenH - 15, text, g_theme->footer_text, 1);
-    if (ver != nullptr) draw_text(r, 424, kScreenH - 15, ver, g_theme->footer_ver, 1);
+void draw_footer(SDL_Renderer *r, const char *text, const char *ver = nullptr) {
+    const auto &t = *g_theme;
+    lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 22, t.footer_bg);
+    lr::ui_fill(r, 0, kScreenH - 22, kScreenW, 1, {255, 255, 255, 68});
+    if (ver != nullptr) {
+        lr::soft_text().draw(18, kScreenH - 18, text, t.footer_text, 10, lr::FontKind::Body);
+        lr::soft_text().draw(430, kScreenH - 18, ver, t.footer_ver, 10, lr::FontKind::Body);
+    } else {
+        lr::soft_text().draw_center(kScreenW / 2, kScreenH - 18, text, t.footer_text, 10, lr::FontKind::Body);
+    }
 }
 
 void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items,
                        int &sel, int &scroll, const char *mode_label, const char *empty_line1,
                        const char *empty_line2, Color accent) {
     const auto &t = *g_theme;
-    fill_rect(r, 22, 56, 436, 182, t.panel_bg);
-    stroke_rect(r, 22, 56, 436, 182, accent);
+    lr::SoftText &st = lr::soft_text();
+    lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
 
     if (items.empty()) {
-        draw_text(r, 36, 94, empty_line1, t.muted, 1);
-        draw_text(r, 36, 114, empty_line2, t.gold, 1);
-        draw_text(r, 36, 144, "No game images are ever bundled in git.", t.text, 1);
+        st.draw_center(kScreenW / 2, 108, empty_line1, t.muted, 11, lr::FontKind::Body);
+        st.draw_center(kScreenW / 2, 128, empty_line2, t.gold, 11, lr::FontKind::Body);
+        st.draw_center(kScreenW / 2, 160, "No game images are ever bundled in git.", t.text, 11, lr::FontKind::Body);
         return;
     }
 
@@ -305,99 +281,101 @@ void render_image_room(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr
     lr::clamp_scroll(sel, scroll, static_cast<int>(items.size()), kRows);
 
     char hdr[64];
-    std::snprintf(hdr, sizeof hdr, "%s  (%d/%zu)", mode_label, sel + 1, items.size());
-    draw_text(r, 32, 65, hdr, accent, 1);
-    fill_rect(r, 30, 79, 156, 1, t.divider);
+    std::snprintf(hdr, sizeof hdr, "%s  (%d / %zu)", mode_label, sel + 1, items.size());
+    st.draw(32, 64, hdr, accent, 10, lr::FontKind::Body);
+    lr::ui_draw_lace_divider(r, 30, 81, 152, t.divider, accent);
 
     for (int row = 0; row < kRows; ++row) {
         const int idx = scroll + row;
         if (idx >= static_cast<int>(items.size())) break;
         const bool is_sel = (idx == sel);
         const int ry = 87 + row * 20;
-        if (is_sel) fill_rect(r, 30, ry - 2, 150, 16, t.list_sel_bg);
-        draw_text(r, 36, ry + 2, truncate_str(items[static_cast<std::size_t>(idx)].name, 17).c_str(),
-                  is_sel ? t.text : t.muted, 1);
+        if (is_sel) lr::ui_fill_round_rect(r, 28, ry - 1, 148, 17, 7, t.list_sel_bg);
+        st.draw(36, ry + 1, truncate_str(items[static_cast<std::size_t>(idx)].name, 18),
+                is_sel ? t.text : t.muted, 10, lr::FontKind::Body);
     }
-    draw_scrollbar(r, 183, 87, kRows * 20 - 4, static_cast<int>(items.size()), scroll, kRows);
+    draw_scrollbar(r, 180, 88, kRows * 20 - 4, static_cast<int>(items.size()), scroll, kRows);
 
-    constexpr int px = 196, py = 66, pw = 252, ph = 148;
-    fill_rect(r, px, py, pw, ph, t.preview_bg);
-    stroke_rect(r, px, py, pw, ph, t.btn_border_idle);
+    constexpr int px = 194, py = 66, pw = 254, ph = 148;
+    lr::ui_fill_round_rect(r, px, py, pw, ph, 8, t.preview_bg);
+    lr::ui_stroke_round_rect(r, px, py, pw, ph, 8, t.btn_border_idle);
 
     const auto &cur = items[static_cast<std::size_t>(sel)];
     int tw = 0, th = 0;
     SDL_Texture *tex = museum.get_preview(cur.path, tw, th);
     if (tex != nullptr) {
-        draw_fit_texture(r, tex, tw, th, px + 2, py + 2, pw - 4, ph - 4);
+        draw_fit_texture(r, tex, tw, th, px + 3, py + 3, pw - 6, ph - 6);
         char meta[64];
-        std::snprintf(meta, sizeof meta, "%s  %dx%d", truncate_str(cur.name, 18).c_str(), tw, th);
-        draw_text(r, px, py + ph + 6, meta, t.muted, 1);
+        std::snprintf(meta, sizeof meta, "%s  ·  %d × %d", truncate_str(cur.name, 22).c_str(), tw, th);
+        st.draw_center(px + pw / 2, py + ph + 4, meta, t.muted, 10, lr::FontKind::Body);
     } else {
-        draw_text(r, px + 56, py + 68, "Unable to load PNG", t.warn, 1);
+        st.draw_center(px + pw / 2, py + ph / 2 - 6, "Unable to load image", t.warn, 11, lr::FontKind::Body);
     }
 }
 
 void render_fullscreen_preview(SDL_Renderer *r, lr::Museum &museum, const std::vector<lr::MuseumEntry> &items, int sel) {
-    fill_rect(r, 0, 0, kScreenW, kScreenH, {0, 0, 0, 255});
+    lr::ui_fill(r, 0, 0, kScreenW, kScreenH, {0, 0, 0, 255});
     if (items.empty()) return;
     const auto &cur = items[static_cast<std::size_t>(sel)];
     int tw = 0, th = 0;
     SDL_Texture *tex = museum.get_preview(cur.path, tw, th);
-    if (tex != nullptr) {
-        draw_fit_texture(r, tex, tw, th, 0, 0, kScreenW, kScreenH);
-    }
-    fill_rect(r, 0, kScreenH - 18, kScreenW, 18, {6, 10, 22, 200});
+    if (tex != nullptr) draw_fit_texture(r, tex, tw, th, 0, 0, kScreenW, kScreenH);
+    lr::ui_fill(r, 0, kScreenH - 20, kScreenW, 20, {12, 16, 36, 198});
     char bar[96];
-    std::snprintf(bar, sizeof bar, "%s (%d/%zu)  D-Pad: Browse  X/O: Close", truncate_str(cur.name, 16).c_str(),
+    std::snprintf(bar, sizeof bar, "%s (%d / %zu)   ·   D-Pad: Browse   X / O: Close", cur.name.c_str(),
                   sel + 1, items.size());
-    draw_text(r, 10, kScreenH - 13, bar, {242, 245, 255, 255}, 1);
+    lr::soft_text().draw_center(kScreenW / 2, kScreenH - 17, bar, {246, 248, 255, 255}, 10, lr::FontKind::Body);
 }
 
 void render_stats_room(SDL_Renderer *r, const lr::Museum &museum, const lr::VnEngine &vn, Color accent) {
     const auto &t = *g_theme;
-    fill_rect(r, 22, 56, 436, 182, t.panel_bg);
-    stroke_rect(r, 22, 56, 436, 182, accent);
+    lr::SoftText &st = lr::soft_text();
+    lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
 
-    draw_text(r, 34, 68, "Memory Stick (local converted data)", t.accent, 1);
-    char line[80];
-    std::snprintf(line, sizeof line, "  Scripts (.lrvn): %zu", museum.script_count());
-    draw_text(r, 34, 86, line, t.text, 1);
-    std::snprintf(line, sizeof line, "  BG / CG (.png):  %zu", museum.bg_images().size());
-    draw_text(r, 34, 102, line, t.text, 1);
-    std::snprintf(line, sizeof line, "  Sprites (.png):  %zu", museum.char_images().size());
-    draw_text(r, 34, 118, line, t.text, 1);
-    std::snprintf(line, sizeof line, "  BGM / SE (.ogg): %zu / %zu", museum.bgm_count(), museum.se_count());
-    draw_text(r, 34, 134, line, t.text, 1);
-    std::snprintf(line, sizeof line, "  Collection art:  %zu", museum.collection().size());
-    draw_text(r, 34, 150, line, t.text, 1);
+    st.draw(36, 66, "Memory Stick (local converted data)", t.accent, 11, lr::FontKind::Title);
+    auto row = [&](int y, const char *lbl, const char *val, Color vc) {
+        lr::ui_draw_diamond(r, 40, y + 7, 2, t.lavender);
+        st.draw(50, y, lbl, t.muted, 11, lr::FontKind::Body);
+        st.draw(208, y, val, vc, 11, lr::FontKind::Body);
+    };
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%zu scenarios", museum.script_count());
+    row(86, "Scripts (.lrvn)", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu images", museum.bg_images().size());
+    row(104, "BG / CG (.png)", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu sprites", museum.char_images().size());
+    row(122, "Characters (.png)", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu BGM  ·  %zu SE", museum.bgm_count(), museum.se_count());
+    row(140, "Audio (.ogg)", buf, t.text);
+    std::snprintf(buf, sizeof buf, "%zu scans", museum.collection().size());
+    row(158, "Collection", buf, t.text);
 
     lr::SaveState saved;
     if (vn.load_progress(saved)) {
-        std::snprintf(line, sizeof line, "  Save file:       %s (op %zu)", truncate_str(saved.scenario, 16).c_str(),
-                      saved.pc);
-        draw_text(r, 34, 166, line, t.mint, 1);
+        std::snprintf(buf, sizeof buf, "%s (op %zu)", truncate_str(saved.scenario, 16).c_str(), saved.pc);
+        row(176, "Save file", buf, t.mint);
     } else {
-        draw_text(r, 34, 166, "  Save file:       none yet", t.muted, 1);
+        row(176, "Save file", "none yet", t.muted);
     }
 
-    fill_rect(r, 34, 186, 412, 1, t.divider);
-    draw_text(r, 34, 196, "PC source: ~1.8 GB across 7 .xp3 archives", t.muted, 1);
-    draw_text(r, 34, 212, "  voice: 908M  parts: 315M  char: 130M  event: 73M", t.muted, 1);
+    lr::ui_draw_lace_divider(r, 34, 198, 412, t.divider, t.pearl);
+    st.draw_center(kScreenW / 2, 206, "PC source: ~1.8 GB across 7 .xp3 archives  (voice 908M · parts 315M · char 130M · event 73M)",
+                   t.muted, 9, lr::FontKind::Body);
 }
 
 void render_scripts_room(SDL_Renderer *r, const RoomInfo &room, const lr::Museum &museum) {
     const auto &t = *g_theme;
+    lr::SoftText &st = lr::soft_text();
     const Color accent = room_accent(room.accent_slot);
-    fill_rect(r, 22, 56, 436, 182, t.panel_bg);
-    stroke_rect(r, 22, 56, 436, 182, accent);
+    lr::ui_draw_double_card(r, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner, t.panel_shadow);
     for (int i = 0; i < room.line_count; ++i) {
-        draw_text(r, 36, 72 + i * 18, room.body[i], t.text, 1);
+        st.draw(36, 70 + i * 18, room.body[i], t.text, 11, lr::FontKind::Body);
     }
-    fill_rect(r, 34, 184, 412, 1, t.divider);
+    lr::ui_draw_lace_divider(r, 34, 184, 412, t.divider, accent);
     char line[80];
     std::snprintf(line, sizeof line, "Compiled LRVN v1 scripts ready: %zu", museum.script_count());
-    draw_text(r, 36, 198, line, museum.script_count() > 0 ? t.mint : t.gold, 1);
-    draw_text(r, 36, 214, "Press Play on Home to resume from save.dat.", t.muted, 1);
+    st.draw(36, 194, line, museum.script_count() > 0 ? t.mint : t.gold, 11, lr::FontKind::Body);
+    st.draw(36, 212, "Press Play on Home to start at 00_z000 or resume save.dat.", t.muted, 10, lr::FontKind::Body);
 }
 
 }  // namespace
@@ -417,11 +395,12 @@ int main(int, char **) {
         return 1;
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    lr::soft_text().init(renderer);
 
     const std::string data_dir = find_data_dir();
     const std::string collection_dir = find_collection_dir(data_dir);
 
-    lr::ThemeId theme_id = lr::ThemeId::NightRabbit;
+    lr::ThemeId theme_id = lr::ThemeId::SoraSky8Bit;  // default to serene Sora Summer aesthetic
     bool animate_bg = true;
     bool clock_333 = true;
     lr::load_ui_prefs(data_dir, theme_id, animate_bg, clock_333);
@@ -671,129 +650,133 @@ int main(int, char **) {
         }
 
         const auto &t = *g_theme;
+        lr::SoftText &st = lr::soft_text();
         lr::draw_theme_background(renderer, t, stars, elapsed, animate_bg);
 
         if (screen == Screen::Main) {
-            draw_title(renderer, 22, 18, "Luminous Rabbit", 2);
-            draw_subtitle(renderer, 22, 38, "Yosuga no Sora  (PSP Engine v0.4.0)",
-                          t.light_ui ? Color{240, 246, 255, 255} : t.muted);
+            draw_title(24, 12, "Luminous Rabbit");
+            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.5.0",
+                          t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
-            fill_rect(renderer, 22, 54, 232, 16, t.warn_bg);
-            stroke_rect(renderer, 22, 54, 232, 16, t.warn);
-            draw_text(renderer, 30, 58, "18+ NSFW / SENSITIVE THEMES", t.warn, 1);
+            // Delicate rounded 18+ content warning pill
+            lr::ui_fill_round_rect(renderer, 24, 56, 224, 19, 9, t.warn_bg);
+            lr::ui_stroke_round_rect(renderer, 24, 56, 224, 19, 9, t.warn);
+            st.draw_center(136, 59, "18+ NSFW  ·  Sensitive themes", t.warn, 10, lr::FontKind::Body);
 
             char play_label[64];
             if (vn.has_data())
-                std::snprintf(play_label, sizeof play_label, "Play (%zu scene%s)", vn.scenario_count(),
-                              vn.scenario_count() == 1 ? "" : "s");
+                std::snprintf(play_label, sizeof play_label, "Play  (%zu scenes)", vn.scenario_count());
             else
-                std::snprintf(play_label, sizeof play_label, "Play (no data yet)");
-            draw_button(renderer, 22, 86, 232, 28, play_label, main_sel == 0, t.accent);
-            draw_button(renderer, 22, 122, 232, 28, "Digital Museum", main_sel == 1, t.lavender);
-            draw_button(renderer, 22, 158, 232, 28, "Settings", main_sel == 2, t.gold);
-            draw_button(renderer, 22, 194, 232, 28, "Exit", main_sel == 3, t.warn);
+                std::snprintf(play_label, sizeof play_label, "Play  (no data yet)");
+            draw_button(renderer, 24, 86, 224, 30, play_label, main_sel == 0, t.accent);
+            draw_button(renderer, 24, 122, 224, 30, "Digital Museum", main_sel == 1, t.lavender);
+            draw_button(renderer, 24, 158, 224, 30, "Settings", main_sel == 2, t.gold);
+            draw_button(renderer, 24, 194, 224, 30, "Exit", main_sel == 3, t.warn);
 
-            fill_rect(renderer, 300, 54, 154, 154, t.logo_card_bg);
-            stroke_rect(renderer, 300, 54, 154, 154, t.logo_card_border);
+            // Elegant lolita-lace framed logo card on the right
+            lr::ui_draw_double_card(renderer, 296, 54, 158, 158, 14, t.logo_card_bg, t.logo_card_border,
+                                    t.panel_inner, t.panel_shadow);
+            lr::ui_draw_ribbon_bow(renderer, 375, 54, t.ribbon_wing, t.ribbon_center);
             if (logo != nullptr) {
-                SDL_Rect dst{317, 71, 120, 120};
+                SDL_Rect dst{315, 73, 120, 120};
                 SDL_RenderCopy(renderer, logo, nullptr, &dst);
             }
-            draw_text(renderer, 314, 214, "provisional logo", t.muted, 1);
+            st.draw_center(375, 217, "provisional logo", t.muted, 10, lr::FontKind::Body);
 
-            draw_footer(renderer, 16, "D-Pad: Move   X: Open   START: Museum", kVersion);
+            draw_footer(renderer, "D-Pad: Move    X: Open    START: Museum", kVersion);
         } else if (screen == Screen::Museum) {
-            draw_title(renderer, 22, 16, "Digital Museum", 2);
-            draw_subtitle(renderer, 22, 36, "No game files bundled - local PC data only",
-                          t.light_ui ? Color{240, 246, 255, 255} : t.muted);
+            draw_title(24, 10, "Digital Museum");
+            draw_subtitle(26, 34, "No game files bundled  ·  local PC data only",
+                          t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             for (int i = 0; i < kRoomCount; ++i) {
                 const int col = i % 2;
                 const int row = i / 2;
-                draw_room_card(renderer, 22 + col * 224, 58 + row * 60, 212, 50, kRooms[i], i == museum_sel);
+                draw_room_card(renderer, 22 + col * 224, 58 + row * 60, 212, 51, kRooms[i], i == museum_sel);
             }
 
-            draw_footer(renderer, 16, "D-Pad: Select   X: Enter   O: Back");
+            draw_footer(renderer, "D-Pad: Select    X: Enter    O: Back");
         } else if (screen == Screen::Room) {
             const RoomInfo &room = kRooms[museum_sel];
             const Color accent = room_accent(room.accent_slot);
-            fill_rect(renderer, 0, 0, kScreenW, 4, accent);
-            draw_title(renderer, 22, 16, room.title, 2);
-            draw_subtitle(renderer, 22, 36, room.subtitle, t.light_ui ? Color{240, 248, 255, 255} : accent);
+            lr::ui_fill(renderer, 0, 0, kScreenW, 3, accent);
+            draw_title(24, 10, room.title);
+            draw_subtitle(26, 34, room.subtitle, t.light_ui ? Color{242, 248, 255, 255} : accent);
 
-            const char *footer = "L/R: Switch room   O: Back to Museum";
+            const char *footer = "L / R: Switch room    O: Back to Museum";
             if (museum_sel == kRoomHistory) {
-                fill_rect(renderer, 22, 56, 436, 182, t.panel_bg);
-                stroke_rect(renderer, 22, 56, 436, 182, accent);
+                lr::ui_draw_double_card(renderer, 20, 56, 440, 182, 12, t.panel_bg, accent, t.panel_inner,
+                                        t.panel_shadow);
+                lr::ui_draw_ribbon_bow(renderer, 240, 56, accent, t.ribbon_center);
                 for (int i = 0; i < room.line_count; ++i) {
-                    draw_text(renderer, 36, 72 + i * 19, room.body[i], t.text, 1);
+                    st.draw(38, 72 + i * 19, room.body[i], t.text, 11, lr::FontKind::Body);
                 }
             } else if (museum_sel == kRoomGallery) {
                 render_image_room(renderer, museum, museum.active_gallery(), museum.gallery_sel, museum.gallery_scroll,
                                   museum.gallery_chars_ ? "Sprites" : "BG / CG",
-                                  "No converted images found in:", "  data/bg/  or  data/char/", accent);
-                footer = "X: Full  []: BG/Char  L/R: Room  O: Back";
+                                  "No converted images found in:", "data/bg/  or  data/char/", accent);
+                footer = "X: Fullscreen    Square: BG / Char    L / R: Room    O: Back";
             } else if (museum_sel == kRoomScripts) {
                 render_scripts_room(renderer, room, museum);
             } else if (museum_sel == kRoomStats) {
                 render_stats_room(renderer, museum, vn, accent);
             } else if (museum_sel == kRoomCollection) {
                 render_image_room(renderer, museum, museum.collection(), museum.collection_sel,
-                                  museum.collection_scroll, "Collection", "Put your own box/manual/disc scans in:",
-                                  "  ms0:/PSP/GAME/LuminousRabbit/collection/", accent);
-                footer = "Up/Dn: Select  X: Full  L/R: Room  O: Back";
+                                  museum.collection_scroll, "Collection", "Put your own box / manual / disc scans in:",
+                                  "ms0:/PSP/GAME/LuminousRabbit/collection/", accent);
+                footer = "Up / Down: Select    X: Fullscreen    L / R: Room    O: Back";
             }
 
-            draw_footer(renderer, 14, footer);
+            draw_footer(renderer, footer);
         } else if (screen == Screen::PlayNotice) {
-            draw_title(renderer, 22, 18, "VN Engine Status", 2);
-            fill_rect(renderer, 22, 58, 436, 164, t.panel_bg);
-            stroke_rect(renderer, 22, 58, 436, 164, t.accent);
-            draw_text(renderer, 36, 76, "No converted game data found in:", t.muted, 1);
-            draw_text(renderer, 36, 94, "  ms0:/PSP/GAME/LuminousRabbit/data/", t.gold, 1);
-            draw_text(renderer, 36, 122, "How to generate your local data:", t.accent, 1);
-            draw_text(renderer, 36, 140, "  1. Run tools/kag_compile.py on your PC copy", t.text, 1);
-            draw_text(renderer, 36, 158, "  2. Run tools/build_psp_data.py -> data/", t.text, 1);
-            draw_text(renderer, 36, 176, "  3. Copy data/ beside EBOOT.PBP on PSP", t.text, 1);
-            draw_footer(renderer, 16, "X / O: Back");
+            draw_title(24, 14, "VN Engine Status");
+            lr::ui_draw_double_card(renderer, 20, 58, 440, 166, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
+            st.draw(38, 76, "No converted game data found in:", t.muted, 11, lr::FontKind::Body);
+            st.draw(38, 96, "ms0:/PSP/GAME/LuminousRabbit/data/", t.gold, 11, lr::FontKind::Body);
+            lr::ui_draw_lace_divider(renderer, 36, 120, 408, t.divider, t.accent);
+            st.draw(38, 130, "How to generate your local data:", t.accent, 11, lr::FontKind::Title);
+            st.draw(38, 152, "1.  Run tools/kag_compile.py on your PC copy", t.text, 11, lr::FontKind::Body);
+            st.draw(38, 170, "2.  Run tools/build_psp_data.py  ->  psp_data/", t.text, 11, lr::FontKind::Body);
+            st.draw(38, 188, "3.  Copy psp_data/ as data/ beside EBOOT.PBP", t.text, 11, lr::FontKind::Body);
+            draw_footer(renderer, "X / O: Back");
         } else if (screen == Screen::Settings) {
-            draw_title(renderer, 22, 18, "Settings", 2);
-            draw_button(renderer, 22, 62, 344, 30, clock_333 ? "CPU Clock: 333 MHz (Fast)" : "CPU Clock: 222 MHz (Stock)",
+            draw_title(24, 12, "Settings");
+            draw_button(renderer, 24, 62, 338, 32,
+                        clock_333 ? "CPU Clock:  333 MHz (Smooth)" : "CPU Clock:  222 MHz (Stock)",
                         setting_sel == 0, t.accent);
-            draw_button(renderer, 22, 100, 344, 30,
-                        t.light_ui ? (animate_bg ? "Sky clouds & sparkles: ON" : "Sky clouds & sparkles: OFF")
-                                   : (animate_bg ? "Background stars: ON" : "Background stars: OFF"),
+            draw_button(renderer, 24, 102, 338, 32,
+                        t.light_ui ? (animate_bg ? "Clouds & Light Motes:  On" : "Clouds & Light Motes:  Off")
+                                   : (animate_bg ? "Starlight & Halo:  On" : "Starlight & Halo:  Off"),
                         setting_sel == 1, t.lavender);
 
             char theme_buf[64];
-            std::snprintf(theme_buf, sizeof theme_buf, "Appearance: < %s >", t.name);
-            draw_button(renderer, 22, 138, 344, 30, theme_buf, setting_sel == 2, t.gold);
+            std::snprintf(theme_buf, sizeof theme_buf, "Appearance:  <  %s  >", t.name);
+            draw_button(renderer, 24, 142, 338, 32, theme_buf, setting_sel == 2, t.gold);
 
-            // Clean mini theme preview swatch card on the right
-            fill_rect(renderer, 380, 62, 78, 106, t.panel_bg);
-            stroke_rect(renderer, 380, 62, 78, 106, t.accent);
+            // Soft theme swatch preview card
+            lr::ui_draw_double_card(renderer, 376, 62, 82, 112, 12, t.panel_bg, t.accent, t.panel_inner, t.panel_shadow);
             if (t.light_ui) {
-                fill_rect(renderer, 386, 68, 66, 22, {34, 72, 174, 255});
-                fill_rect(renderer, 386, 90, 66, 22, {70, 128, 226, 255});
-                fill_rect(renderer, 386, 112, 66, 22, {154, 196, 250, 255});
-                fill_rect(renderer, 386, 134, 66, 14, {255, 255, 255, 255});
-                fill_rect(renderer, 396, 108, 42, 8, {255, 255, 255, 235});
-                fill_rect(renderer, 404, 116, 28, 4, {140, 146, 224, 190});
+                lr::ui_fill_round_rect(renderer, 384, 70, 66, 78, 8, {92, 148, 224, 255});
+                lr::ui_fill_round_rect(renderer, 384, 114, 66, 34, 8, {236, 244, 255, 255});
+                lr::ui_fill_circle(renderer, 408, 108, 10, {255, 255, 255, 240});
+                lr::ui_fill_circle(renderer, 422, 105, 13, {255, 255, 255, 245});
+                lr::ui_fill_circle(renderer, 434, 110, 9, {255, 255, 255, 235});
+                lr::ui_draw_ribbon_bow(renderer, 417, 134, {54, 60, 86, 220}, {255, 255, 255, 255});
             } else {
-                fill_rect(renderer, 386, 68, 66, 40, {11, 16, 36, 255});
-                fill_rect(renderer, 386, 108, 66, 40, {22, 18, 46, 255});
-                fill_rect(renderer, 400, 82, 4, 4, {220, 234, 255, 240});
-                fill_rect(renderer, 428, 100, 4, 4, {196, 152, 255, 220});
-                fill_rect(renderer, 412, 126, 2, 2, {120, 198, 255, 240});
+                lr::ui_fill_round_rect(renderer, 384, 70, 66, 78, 8, {24, 24, 58, 255});
+                lr::ui_fill_circle(renderer, 424, 92, 14, {220, 206, 250, 48});
+                lr::ui_fill_circle(renderer, 424, 92, 7, {252, 248, 255, 210});
+                lr::ui_draw_diamond(renderer, 400, 104, 3, {244, 218, 162, 235});
+                lr::ui_draw_ribbon_bow(renderer, 417, 134, {226, 202, 248, 230}, {244, 218, 162, 255});
             }
-            draw_text(renderer, 388, 153, t.light_ui ? "8-BIT" : "NIGHT", t.muted, 1);
+            st.draw_center(417, 154, t.light_ui ? "Summer" : "Twilight", t.muted, 9, lr::FontKind::Body);
 
-            fill_rect(renderer, 22, 184, 436, 46, t.panel_bg);
-            stroke_rect(renderer, 22, 184, 436, 46, t.btn_border_idle);
-            draw_text(renderer, 34, 194, "Zero copyrighted assets are stored in git.", t.muted, 1);
-            draw_text(renderer, 34, 210, "Settings saved to data/ui.cfg automatically.", t.muted, 1);
+            lr::ui_draw_double_card(renderer, 24, 188, 434, 44, 10, t.panel_bg, t.btn_border_idle, t.panel_inner,
+                                    t.panel_shadow);
+            st.draw(38, 195, "Zero copyrighted assets are stored in git.", t.muted, 10, lr::FontKind::Body);
+            st.draw(38, 211, "Preferences are saved automatically to data/ui.cfg.", t.muted, 10, lr::FontKind::Body);
 
-            draw_footer(renderer, 16, "D-Pad: Select   X/</>: Change   O: Back");
+            draw_footer(renderer, "D-Pad: Select    X / Left / Right: Change    O: Back");
         }
 
         SDL_RenderPresent(renderer);
@@ -802,6 +785,7 @@ int main(int, char **) {
 
     museum.destroy_preview();
     if (logo != nullptr) SDL_DestroyTexture(logo);
+    lr::soft_text().shutdown();
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

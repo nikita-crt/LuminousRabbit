@@ -1,6 +1,6 @@
 #include "vn_engine.hpp"
 
-#include "font8x8.h"
+#include "soft_ui.hpp"
 
 #include <SDL2/SDL_image.h>
 
@@ -57,35 +57,6 @@ void fill(SDL_Renderer *r, int x, int y, int w, int h, std::uint8_t cr, std::uin
     SDL_Rect rect{x, y, w, h};
     SDL_SetRenderDrawColor(r, cr, cg, cb, ca);
     SDL_RenderFillRect(r, &rect);
-}
-
-void stroke(SDL_Renderer *r, int x, int y, int w, int h, std::uint8_t cr, std::uint8_t cg, std::uint8_t cb,
-            std::uint8_t ca) {
-    SDL_Rect rect{x, y, w, h};
-    SDL_SetRenderDrawColor(r, cr, cg, cb, ca);
-    SDL_RenderDrawRect(r, &rect);
-}
-
-void draw_str(SDL_Renderer *r, int x, int y, const std::string &text, std::uint8_t cr, std::uint8_t cg,
-              std::uint8_t cb) {
-    SDL_SetRenderDrawColor(r, cr, cg, cb, 255);
-    int cx = x;
-    for (unsigned char ch : text) {
-        if (ch >= 32 && ch <= 126) {
-            const std::uint8_t *glyph = kFont8x8[ch - 32];
-            for (int row = 0; row < 8; ++row) {
-                const std::uint8_t bits = glyph[row];
-                if (!bits) continue;
-                for (int col = 0; col < 8; ++col) {
-                    if (bits & (0x80u >> col)) {
-                        SDL_Rect px{cx + col, y + row, 1, 1};
-                        SDL_RenderFillRect(r, &px);
-                    }
-                }
-            }
-        }
-        cx += 8;
-    }
 }
 
 bool read_file_bytes(const std::string &path, std::vector<std::uint8_t> &out) {
@@ -726,64 +697,88 @@ void VnEngine::step_scenario(int delta) {
 void VnEngine::render_choices(float elapsed) const {
     (void)elapsed;
     if (pending_choices_.empty()) return;
+    SoftText &st = soft_text();
     const int count = static_cast<int>(pending_choices_.size());
-    const int bw = 380;
-    const int bh = 32;
-    const int gap = 10;
+    const int bw = 376;
+    const int bh = 34;
+    const int gap = 11;
     const int total_h = count * bh + (count - 1) * gap;
     const int x = (kScreenW - bw) / 2;
-    const int start_y = (176 - total_h) / 2;
+    const int start_y = (180 - total_h) / 2;
 
-    fill(renderer_, 0, 0, kScreenW, kScreenH, 0, 0, 0, 88);
+    ui_fill(renderer_, 0, 0, kScreenW, kScreenH, {18, 24, 46, 92});
     for (int i = 0; i < count; ++i) {
         const bool sel = (i == choice_sel_);
         const int y = start_y + i * (bh + gap);
         if (light_theme_) {
-            fill(renderer_, x, y, bw, bh, sel ? 44 : 246, sel ? 102 : 250, sel ? 212 : 255, sel ? 245 : 230);
-            stroke(renderer_, x, y, bw, bh, sel ? 255 : 44, sel ? 255 : 102, sel ? 255 : 212, 240);
-            if (sel) fill(renderer_, x, y, 4, bh, 255, 255, 255, 255);
+            const Rgba bg = sel ? Rgba{72, 122, 210, 238} : Rgba{252, 253, 255, 228};
+            const Rgba outer = sel ? Rgba{255, 255, 255, 240} : Rgba{112, 152, 222, 225};
+            const Rgba inner = sel ? Rgba{210, 230, 255, 165} : Rgba{180, 204, 242, 130};
+            ui_draw_double_card(renderer_, x, y, bw, bh, 12, bg, outer, inner, {28, 56, 118, 62});
+            if (sel) {
+                ui_draw_ribbon_bow(renderer_, x + 22, y + bh / 2, {255, 255, 255, 220}, {198, 222, 255, 255});
+                ui_draw_ribbon_bow(renderer_, x + bw - 22, y + bh / 2, {255, 255, 255, 220}, {198, 222, 255, 255});
+            }
         } else {
-            fill(renderer_, x, y, bw, bh, sel ? 38 : 16, sel ? 56 : 22, sel ? 106 : 48, sel ? 242 : 225);
-            stroke(renderer_, x, y, bw, bh, sel ? 255 : 120, sel ? 224 : 198, sel ? 130 : 255, 235);
-            if (sel) fill(renderer_, x, y, 4, bh, 255, 224, 130, 255);
+            const Rgba bg = sel ? Rgba{64, 70, 126, 238} : Rgba{24, 26, 54, 226};
+            const Rgba outer = sel ? Rgba{244, 218, 162, 235} : Rgba{152, 168, 222, 195};
+            const Rgba inner = sel ? Rgba{244, 218, 162, 120} : Rgba{136, 142, 200, 90};
+            ui_draw_double_card(renderer_, x, y, bw, bh, 12, bg, outer, inner, {8, 8, 24, 96});
+            if (sel) {
+                ui_draw_ribbon_bow(renderer_, x + 22, y + bh / 2, {244, 218, 162, 235}, {255, 248, 232, 255});
+                ui_draw_ribbon_bow(renderer_, x + bw - 22, y + bh / 2, {244, 218, 162, 235}, {255, 248, 232, 255});
+            }
         }
-        std::string lbl = pending_choices_[static_cast<std::size_t>(i)].text;
-        if (lbl.size() > 42) lbl = lbl.substr(0, 40) + "..";
-        const int tx = x + (bw - static_cast<int>(lbl.size()) * 8) / 2;
-        if (light_theme_ && !sel) draw_str(renderer_, tx, y + 12, lbl, 22, 35, 62);
-        else draw_str(renderer_, tx, y + 12, lbl, 248, 251, 255);
+        const std::string &lbl = pending_choices_[static_cast<std::size_t>(i)].text;
+        const Rgba txt_c = (light_theme_ && !sel) ? Rgba{42, 48, 68, 255} : Rgba{252, 253, 255, 255};
+        st.draw_center(x + bw / 2, y + 9, lbl, txt_c, 12, FontKind::Body);
     }
 
-    draw_str(renderer_, x + 8, start_y + total_h + 10, "Up/Dn: Choose   X: Confirm", 255, 255, 255);
+    ui_fill_round_rect(renderer_, kScreenW / 2 - 96, start_y + total_h + 12, 192, 19, 9, {22, 32, 62, 172});
+    st.draw_center(kScreenW / 2, start_y + total_h + 15, "Up / Down: Choose    X: Confirm", {248, 250, 255, 255},
+                   10, FontKind::Body);
 }
 
 void VnEngine::render_backlog() const {
-    fill(renderer_, 10, 10, kScreenW - 20, kScreenH - 20, 10, 16, 36, 238);
-    stroke(renderer_, 10, 10, kScreenW - 20, kScreenH - 20, 120, 198, 255, 235);
-    draw_str(renderer_, 22, 18, "Backlog", 255, 224, 130);
-    draw_str(renderer_, 240, 18, "Up/Dn: Scroll  []/O: Close", 166, 178, 212);
-    fill(renderer_, 20, 32, kScreenW - 40, 1, 72, 98, 148, 200);
+    SoftText &st = soft_text();
+    const Rgba bg = light_theme_ ? Rgba{250, 252, 255, 236} : Rgba{20, 22, 48, 236};
+    const Rgba outer = light_theme_ ? Rgba{94, 138, 214, 230} : Rgba{176, 168, 232, 218};
+    const Rgba inner = light_theme_ ? Rgba{168, 196, 240, 145} : Rgba{132, 138, 198, 95};
+    const Rgba title_c = light_theme_ ? Rgba{58, 98, 184, 255} : Rgba{244, 218, 162, 255};
+    const Rgba txt_c = light_theme_ ? Rgba{42, 48, 68, 255} : Rgba{242, 240, 252, 255};
+    const Rgba muted_c = light_theme_ ? Rgba{92, 108, 144, 255} : Rgba{182, 180, 212, 255};
+    const Rgba line_c = light_theme_ ? Rgba{172, 198, 238, 180} : Rgba{112, 118, 176, 145};
+
+    ui_draw_double_card(renderer_, 12, 10, kScreenW - 24, kScreenH - 20, 12, bg, outer, inner, {14, 16, 36, 95});
+    ui_draw_ribbon_bow(renderer_, 32, 25, title_c, light_theme_ ? Rgba{255, 255, 255, 255} : Rgba{255, 248, 232, 255});
+    st.draw(46, 16, "Backlog", title_c, 15, FontKind::Title);
+    st.draw(286, 19, "Up / Down: Scroll   O: Close", muted_c, 10, FontKind::Body);
+    ui_draw_lace_divider(renderer_, 24, 37, kScreenW - 48, line_c, outer);
 
     if (backlog_.empty()) {
-        draw_str(renderer_, 24, 60, "No dialogue lines yet.", 166, 178, 212);
+        st.draw_center(kScreenW / 2, 122, "No dialogue lines yet.", muted_c, 12, FontKind::Body);
         return;
     }
 
-    int y = 40;
+    int y = 44;
     const int end_idx = static_cast<int>(backlog_.size()) - backlog_scroll_;
     const int start_idx = std::max(0, end_idx - 4);
     for (int i = start_idx; i < end_idx && y < kScreenH - 28; ++i) {
         const BacklogEntry &e = backlog_[static_cast<std::size_t>(i)];
         if (!e.speaker.empty()) {
-            draw_str(renderer_, 22, y, e.speaker + ":", 255, 224, 130);
-            y += 12;
+            ui_draw_diamond(renderer_, 28, y + 7, 2, title_c);
+            st.draw(36, y, e.speaker, title_c, 11, FontKind::Body);
+            y += 14;
         }
-        const auto lines = wrap_text(e.line, 52);
+        const auto lines = st.wrap_px(e.line, kScreenW - 70, 11, FontKind::Body);
         for (int li = 0; li < static_cast<int>(lines.size()) && li < 3 && y < kScreenH - 24; ++li) {
-            draw_str(renderer_, 26, y, lines[static_cast<std::size_t>(li)], 238, 244, 255);
-            y += 11;
+            st.draw(36, y, lines[static_cast<std::size_t>(li)], txt_c, 11, FontKind::Body);
+            y += 13;
         }
-        y += 6;
+        if (i + 1 < end_idx && y < kScreenH - 36) {
+            ui_draw_lace_divider(renderer_, 32, y + 5, kScreenW - 64, line_c, muted_c);
+        }
+        y += 11;
     }
 }
 
@@ -854,37 +849,59 @@ void VnEngine::render(float elapsed) {
 
     if (ui_hidden_) return;
 
-    // Dialogue box
-    const int bx = 10, by = 182, bw = 460, bh = 80;
-    fill(renderer_, bx, by, bw, bh, 12, 16, 36, 215);
-    stroke(renderer_, bx, by, bw, bh, 120, 198, 255, 220);
+    // Soft late-2000s anime VN / lolita lace dialogue window
+    SoftText &st = soft_text();
+    const int bx = 12, by = 180, bw = 456, bh = 80;
+    const Rgba box_bg = light_theme_ ? Rgba{252, 253, 255, 226} : Rgba{20, 22, 48, 220};
+    const Rgba box_outer = light_theme_ ? Rgba{94, 138, 214, 225} : Rgba{178, 170, 232, 210};
+    const Rgba box_inner = light_theme_ ? Rgba{176, 202, 242, 145} : Rgba{140, 144, 206, 92};
+    const Rgba box_shadow = light_theme_ ? Rgba{24, 48, 108, 48} : Rgba{8, 8, 22, 85};
+    const Rgba txt_c = light_theme_ ? Rgba{40, 46, 68, 255} : Rgba{246, 244, 254, 255};
+    const Rgba muted_c = light_theme_ ? Rgba{94, 110, 148, 255} : Rgba{188, 186, 220, 255};
+    const Rgba accent_c = light_theme_ ? Rgba{58, 106, 198, 255} : Rgba{244, 218, 162, 255};
+    const Rgba ribbon_c = light_theme_ ? Rgba{52, 58, 82, 220} : Rgba{244, 218, 162, 225};
+
+    ui_draw_double_card(renderer_, bx, by, bw, bh, 12, box_bg, box_outer, box_inner, box_shadow);
+    // Tiny top-center ornamental bow jewel on dialogue box
+    ui_draw_ribbon_bow(renderer_, bx + bw / 2, by, box_outer,
+                       light_theme_ ? Rgba{255, 255, 255, 255} : Rgba{252, 244, 222, 255});
 
     if (!speaker_.empty()) {
-        const int nw = std::max(84, static_cast<int>(speaker_.size()) * 8 + 20);
-        fill(renderer_, bx, by - 18, nw, 18, 20, 28, 60, 235);
-        stroke(renderer_, bx, by - 18, nw, 18, 255, 224, 130, 230);
-        draw_str(renderer_, bx + 10, by - 13, speaker_, 255, 224, 130);
+        const int sw = std::max(84, st.measure_width(speaker_, 12, FontKind::Title) + 32);
+        const Rgba plate_bg = light_theme_ ? Rgba{255, 255, 255, 242} : Rgba{32, 34, 68, 240};
+        const Rgba plate_out = light_theme_ ? Rgba{80, 122, 206, 232} : Rgba{244, 218, 162, 225};
+        ui_fill_round_rect(renderer_, bx + 10, by - 20, sw, 22, 10, plate_bg);
+        ui_stroke_round_rect(renderer_, bx + 10, by - 20, sw, 22, 10, plate_out);
+        ui_draw_diamond(renderer_, bx + 22, by - 9, 3, ribbon_c);
+        st.draw(bx + 30, by - 16, speaker_, light_theme_ ? Rgba{42, 62, 118, 255} : accent_c, 12, FontKind::Title);
     }
 
     if (ended_) {
-        draw_str(renderer_, bx + 14, by + 16, "End of converted scenario.", 242, 245, 255);
-        draw_str(renderer_, bx + 14, by + 34, "Press X for next, or O for launcher.", 166, 178, 212);
+        st.draw(bx + 18, by + 18, "End of converted scenario.", txt_c, 12, FontKind::Body);
+        st.draw(bx + 18, by + 38, "Press X for next scene, or O to return home.", muted_c, 11, FontKind::Body);
     } else {
-        const auto lines = wrap_text(line_, 53);
-        const int max_lines = 5;
+        const auto lines = st.wrap_px(line_, bw - 36, 12, FontKind::Body);
+        const int max_lines = 4;
         for (int i = 0; i < static_cast<int>(lines.size()) && i < max_lines; ++i) {
-            draw_str(renderer_, bx + 14, by + 12 + i * 13, lines[static_cast<std::size_t>(i)], 242, 245, 255);
+            st.draw(bx + 18, by + 13 + i * 16, lines[static_cast<std::size_t>(i)], txt_c, 12, FontKind::Body);
         }
     }
 
-    if (waiting_ && std::sin(elapsed * 6.0f) > -0.1f) {
-        fill(renderer_, bx + bw - 16, by + bh - 14, 7, 7, 255, 224, 130, 255);
+    // Softly pulsing pearl diamond advance prompt
+    if (waiting_) {
+        const float pulse = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(elapsed * 4.2f));
+        const int dy = static_cast<int>(std::sin(elapsed * 4.2f) * 1.5f);
+        ui_draw_diamond(renderer_, bx + bw - 16, by + bh - 14 + dy, 4,
+                        {accent_c.r, accent_c.g, accent_c.b, static_cast<std::uint8_t>(pulse * 255.f)});
     }
 
-    // Top-right scenario + quick log indicator
-    fill(renderer_, kScreenW - 144, 4, 140, 14, 8, 12, 28, 175);
-    draw_str(renderer_, kScreenW - 140, 7, current_scenario_, 166, 178, 212);
-    draw_str(renderer_, kScreenW - 56, 7, "[]:Log", 120, 198, 255);
+    // Delicate top-right translucent pill: scenario + quick Log hint
+    const Rgba pill_bg = light_theme_ ? Rgba{252, 253, 255, 206} : Rgba{18, 20, 44, 188};
+    const Rgba pill_out = light_theme_ ? Rgba{120, 158, 224, 180} : Rgba{170, 168, 224, 145};
+    ui_fill_round_rect(renderer_, kScreenW - 134, 6, 124, 18, 9, pill_bg);
+    ui_stroke_round_rect(renderer_, kScreenW - 134, 6, 124, 18, 9, pill_out);
+    st.draw(kScreenW - 124, 9, current_scenario_, muted_c, 10, FontKind::Body);
+    st.draw(kScreenW - 50, 9, "Log", accent_c, 10, FontKind::Body);
 }
 
 void VnEngine::save_global_flags() const {
