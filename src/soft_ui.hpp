@@ -87,6 +87,10 @@ public:
                      FontKind kind = FontKind::Body);
     void draw_shadow_clipped(int x, int y, const std::string &text, Rgba col, Rgba shadow, int clip_w, int size = 11,
                              FontKind kind = FontKind::Body);
+    void draw_outlined(int x, int y, const std::string &text, Rgba col, Rgba outline, int size = 11,
+                       FontKind kind = FontKind::Body);
+    void draw_outlined_clipped(int x, int y, const std::string &text, Rgba col, Rgba outline, int clip_w, int size = 11,
+                               FontKind kind = FontKind::Body);
     void draw_center(int cx, int y, const std::string &text, Rgba col, int size = 11, FontKind kind = FontKind::Body);
 
     std::vector<std::string> wrap_px(const std::string &text, int max_w, int size = 11,

@@ -44,7 +44,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.9.3";
+constexpr const char *kVersion = "1.9.4";
 
 // Lightweight crash log + unclean-exit breadcrumb (works on PSP, Linux & Windows).
 // Keeps crash.log at <data_dir>/crash.log and tracks last state in <data_dir>/last_session.txt.
@@ -1746,7 +1746,7 @@ int main(int argc, char **argv) {
             }
             if (pressed & act_back) screen = settings_return_screen;
         } else if (screen == Screen::TextBoxSettings) {
-            constexpr int kBoxRows = 20;
+            constexpr int kBoxRows = 21;
             if (pressed & kBtnUp) box_sel = (box_sel + kBoxRows - 1) % kBoxRows;
             if (pressed & kBtnDown) box_sel = (box_sel + 1) % kBoxRows;
             int delta = 0;
@@ -1766,15 +1766,16 @@ int main(int argc, char **argv) {
                 case 8: box_prefs.gui_font_scale = std::max(0, std::min(3, box_prefs.gui_font_scale + delta)); break;
                 case 9: box_prefs.gui_style_titles = !box_prefs.gui_style_titles; break;
                 case 10: box_prefs.color_text = !box_prefs.color_text; break;
-                case 11: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
-                case 12: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
-                case 13: box_prefs.skip_read_only = !box_prefs.skip_read_only; break;
-                case 14: box_prefs.show_quick_bar = !box_prefs.show_quick_bar; break;
-                case 15: box_prefs.show_status_pill = !box_prefs.show_status_pill; break;
-                case 16: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
-                case 17: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
-                case 18: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
-                case 19: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
+                case 11: box_prefs.style = lr::step_box_style(box_prefs.style, delta); break;
+                case 12: box_prefs.color = lr::step_box_color(box_prefs.color, delta); break;
+                case 13: box_prefs.size = lr::step_box_size(box_prefs.size, delta); break;
+                case 14: box_prefs.skip_read_only = !box_prefs.skip_read_only; break;
+                case 15: box_prefs.show_quick_bar = !box_prefs.show_quick_bar; break;
+                case 16: box_prefs.show_status_pill = !box_prefs.show_status_pill; break;
+                case 17: box_prefs.vol_master = step_vol(box_prefs.vol_master); break;
+                case 18: box_prefs.vol_bgm = step_vol(box_prefs.vol_bgm); break;
+                case 19: box_prefs.vol_sfx = step_vol(box_prefs.vol_sfx); break;
+                case 20: box_prefs.vol_voice = step_vol(box_prefs.vol_voice); break;
                 default: break;
                 }
                 apply_gui_font();
@@ -2019,7 +2020,7 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.9.3",
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.9.4",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
@@ -2446,7 +2447,7 @@ int main(int argc, char **argv) {
                 {bind_to_icon(ctrl_prefs.cancel), "Back"},
             }, t.footer_text, 10, 8);
 
-            constexpr int kTotalRows = 20;
+            constexpr int kTotalRows = 21;
             constexpr int kVisRows = 4;
             lr::clamp_scroll(box_sel, box_scroll, kTotalRows, kVisRows);
 
@@ -2508,40 +2509,44 @@ int main(int argc, char **argv) {
                     draw_toggle_row(renderer, 22, ry, 428, 22, "Color Text", box_prefs.color_text, sel, t.gold);
                     break;
                 case 11:
-                    std::snprintf(buf, sizeof buf, "Box Color:  <  %s  >", lr::box_color_name(box_prefs.color));
+                    std::snprintf(buf, sizeof buf, "Box Style:  <  %s  >", lr::box_style_name(box_prefs.style));
                     draw_button(renderer, 22, ry, 428, 22, buf, sel, t.accent);
                     break;
                 case 12:
+                    std::snprintf(buf, sizeof buf, "Box Color:  <  %s  >", lr::box_color_name(box_prefs.color));
+                    draw_button(renderer, 22, ry, 428, 22, buf, sel, t.accent);
+                    break;
+                case 13:
                     std::snprintf(buf, sizeof buf, "Box Size:  <  %s  >", lr::box_size_name(box_prefs.size));
                     draw_button(renderer, 22, ry, 428, 22, buf, sel, t.mint);
                     break;
-                case 13:
+                case 14:
                     draw_toggle_row(renderer, 22, ry, 428, 22, "Skip Read Only", box_prefs.skip_read_only, sel, t.mint);
                     break;
-                case 14:
+                case 15:
                     draw_toggle_row(renderer, 22, ry, 428, 22, "Quick Control Bar", box_prefs.show_quick_bar, sel,
                                     t.accent);
                     break;
-                case 15:
+                case 16:
                     draw_toggle_row(renderer, 22, ry, 428, 22, "Top Status Pill (Scene/Log)", box_prefs.show_status_pill,
                                     sel, t.lavender);
                     break;
-                case 16:
+                case 17:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_master);
                     draw_slider_row(renderer, 22, ry, 428, 22, "Master Volume", "0%", buf,
                                     box_prefs.vol_master, 0, 100, sel, t.accent);
                     break;
-                case 17:
+                case 18:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_bgm);
                     draw_slider_row(renderer, 22, ry, 428, 22, "BGM Volume", "0%", buf,
                                     box_prefs.vol_bgm, 0, 100, sel, t.lavender);
                     break;
-                case 18:
+                case 19:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_sfx);
                     draw_slider_row(renderer, 22, ry, 428, 22, "SFX Volume", "0%", buf,
                                     box_prefs.vol_sfx, 0, 100, sel, t.gold);
                     break;
-                case 19:
+                case 20:
                     std::snprintf(buf, sizeof buf, "%d%%", box_prefs.vol_voice);
                     draw_slider_row(renderer, 22, ry, 428, 22, "Voice Volume", "0%", buf,
                                     box_prefs.vol_voice, 0, 100, sel, t.mint);

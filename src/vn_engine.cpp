@@ -1705,8 +1705,87 @@ void draw_styled_textbox(SDL_Renderer *r, const UiTheme &theme, const TextBoxPre
     } else if (prefs.size == BoxSizeId::Large) {
         bw = 464; bh = 98; font_sz = 13; line_h = 17; max_lines = 5;
     }
+
+    if (prefs.style == BoxStyleId::Original) {
+        // Classic Yosuga no Sora PC dialogue strip: frosted sky-blue gradient + crisp outlined white text.
+        bw = 468;
+        bh = (prefs.size == BoxSizeId::Compact) ? 58 : ((prefs.size == BoxSizeId::Large) ? 88 : 72);
+        const int bx = (kScreenW - bw) / 2;
+        const int by = kScreenH - bh - (prefs.show_quick_bar ? 15 : 4);
+        const int top_a = std::max(70, std::min(235, prefs.opacity_pct * 195 / 100));
+        const int bot_a = std::max(45, std::min(215, prefs.opacity_pct * 145 / 100));
+        constexpr int kRad = 7;
+        for (int row = 0; row < bh; ++row) {
+            const float t = (bh > 1) ? static_cast<float>(row) / static_cast<float>(bh - 1) : 0.f;
+            const std::uint8_t cr = static_cast<std::uint8_t>(142.f + (222.f - 142.f) * t);
+            const std::uint8_t cg = static_cast<std::uint8_t>(178.f + (236.f - 178.f) * t);
+            const std::uint8_t cb = static_cast<std::uint8_t>(198.f + (244.f - 198.f) * t);
+            const std::uint8_t ca = static_cast<std::uint8_t>(top_a + (bot_a - top_a) * t);
+            int inset = 0;
+            if (row < kRad) {
+                const float dy = static_cast<float>(kRad - row);
+                inset = kRad - static_cast<int>(std::sqrt(std::max(0.f, static_cast<float>(kRad * kRad) - dy * dy)));
+            }
+            ui_fill(r, bx + inset, by + row, bw - inset * 2, 1, {cr, cg, cb, ca});
+        }
+        // Soft glossy white top lip highlight matching the original PC window
+        ui_fill(r, bx + kRad, by, bw - kRad * 2, 1, {246, 251, 255, static_cast<std::uint8_t>(std::min(220, top_a + 35))});
+        ui_fill(r, bx + kRad, by + 1, bw - kRad * 2, 1, {226, 240, 248, static_cast<std::uint8_t>(top_a * 2 / 3)});
+
+        const Rgba pc_fill{255, 255, 255, 255};
+        const Rgba pc_out{20, 28, 38, 248};
+        if (!speaker.empty()) {
+            const int sp_sz = std::max(11, font_sz);
+            const int sw = std::max(72, st.measure_width(speaker, sp_sz, FontKind::Title) + 22);
+            ui_fill_round_rect(r, bx + 4, by - 19, sw, 18, 6, {128, 166, 188, static_cast<std::uint8_t>(std::min(235, top_a + 20))});
+            ui_fill(r, bx + 10, by - 19, sw - 12, 1, {246, 251, 255, 190});
+            st.draw_outlined(bx + 15, by - 16, speaker, pc_fill, pc_out, sp_sz, FontKind::Title);
+        }
+
+        const int pad_x = 14;
+        const int pad_y = (prefs.size == BoxSizeId::Compact) ? 9 : 11;
+        if (is_end_msg) {
+            st.draw_outlined(bx + pad_x, by + pad_y + 2, "End of converted scenario.", pc_fill, pc_out, font_sz, body_kind);
+            st.draw_outlined(bx + pad_x, by + pad_y + line_h + 4, "Press Confirm for next scene, or Back for menu.",
+                             {228, 244, 255, 255}, pc_out, std::max(10, font_sz - 1), body_kind);
+        } else {
+            const auto lines = st.wrap_px(text, bw - pad_x * 2 - 14, font_sz, body_kind);
+            std::size_t budget = visible_chars;
+            for (int i = 0; i < static_cast<int>(lines.size()) && i < max_lines; ++i) {
+                if (budget == 0) break;
+                const std::string &full_line = lines[static_cast<std::size_t>(i)];
+                const int ly = by + pad_y + i * line_h;
+                if (budget >= full_line.size()) {
+                    budget -= full_line.size();
+                    st.draw_outlined(bx + pad_x, ly, full_line, pc_fill, pc_out, font_sz, body_kind);
+                } else {
+                    const int clip_w = st.measure_width(full_line.substr(0, budget), font_sz, body_kind);
+                    if (clip_w > 0) {
+                        st.draw_outlined_clipped(bx + pad_x, ly, full_line, pc_fill, pc_out, clip_w, font_sz, body_kind);
+                    }
+                    budget = 0;
+                }
+            }
+        }
+
+        if (show_advance_prompt) {
+            const int ay = by + bh - 15 + static_cast<int>(std::sin(elapsed * 4.2f) * 1.5f);
+            const int ax = bx + bw - 19;
+            const Rgba arrow_c{42, 114, 144, 245};
+            const Rgba arrow_rim{244, 250, 255, 235};
+            // Minimal teal-blue return arrow (↵) mimicking the original PC textbox corner glyph
+            ui_fill(r, ax + 6, ay - 3, 5, 9, arrow_rim);
+            ui_fill(r, ax - 1, ay + 2, 12, 5, arrow_rim);
+            ui_fill(r, ax + 7, ay - 2, 3, 7, arrow_c);
+            ui_fill(r, ax + 1, ay + 3, 9, 3, arrow_c);
+            ui_fill(r, ax - 2, ay + 1, 2, 7, arrow_rim);
+            ui_fill(r, ax - 1, ay + 2, 3, 5, arrow_c);
+        }
+        return;
+    }
+
     const int bx = (kScreenW - bw) / 2;
-    const int by = kScreenH - bh - 15;
+    const int by = kScreenH - bh - (prefs.show_quick_bar ? 15 : 4);
 
     const Rgba box_shadow = pal.dark_bg ? Rgba{8, 8, 22, static_cast<std::uint8_t>(prefs.opacity_pct * 85 / 100)}
                                         : Rgba{24, 48, 108, static_cast<std::uint8_t>(prefs.opacity_pct * 52 / 100)};

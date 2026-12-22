@@ -172,10 +172,39 @@ jobs:
           name: LuminousRabbit-Windows-and-PSP
           path: LuminousRabbit-Windows-and-PSP.zip
 
+      - uses: actions/checkout@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          path: notes_repo
+          sparse-checkout: RELEASE_NOTES.md
+          sparse-checkout-cone-mode: false
+
+      - name: Extract formatted release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: notes
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          echo "name=Luminous Rabbit ${VER}" >> "$GITHUB_OUTPUT"
+          python3 - "$TAG" <<'PY'
+          import re, sys
+          from pathlib import Path
+          tag = sys.argv[1]
+          p = Path("notes_repo/RELEASE_NOTES.md")
+          txt = p.read_text(encoding="utf-8") if p.is_file() else ""
+          m = re.search(rf"^## {re.escape(tag)}\s*\n(.*?)(?=^---\s*$|^## v|\Z)", txt, re.M | re.S)
+          body = m.group(1).strip() if m else ""
+          Path("release_body.md").write_text(body, encoding="utf-8")
+          print(f"Extracted {len(body)} chars for {tag}")
+          PY
+
       - name: Attach to GitHub Release on version tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.notes.outputs.name }}
+          body_path: release_body.md
+          generate_release_notes: false
           files: |
             bundle/EBOOT.PBP
             LuminousRabbit-Windows-and-PSP.zip

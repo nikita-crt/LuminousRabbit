@@ -209,6 +209,15 @@ const char *box_size_name(BoxSizeId id) {
     }
 }
 
+const char *box_style_name(BoxStyleId id) {
+    return (id == BoxStyleId::Original) ? "Original PC" : "Luminous";
+}
+
+BoxStyleId step_box_style(BoxStyleId current, int delta) {
+    const int n = static_cast<int>(BoxStyleId::Count);
+    return static_cast<BoxStyleId>((static_cast<int>(current) + delta + n) % n);
+}
+
 const char *display_font_name(DisplayFontId id) {
     switch (id) {
     case DisplayFontId::OpenSans: return "Open Sans";
@@ -397,6 +406,7 @@ void save_ui_prefs(const std::string &data_dir, ThemeId theme, bool animate_bg, 
     out << "box_opacity=" << box.opacity_pct << '\n';
     out << "box_color=" << static_cast<int>(box.color) << '\n';
     out << "box_size=" << static_cast<int>(box.size) << '\n';
+    out << "box_style=" << static_cast<int>(box.style) << '\n';
     out << "screen_effects=" << (box.screen_effects ? 1 : 0) << '\n';
     out << "effects_speed=" << box.effects_speed << '\n';
     out << "text_speed=" << box.text_speed << '\n';
@@ -450,6 +460,9 @@ void load_ui_prefs(const std::string &data_dir, ThemeId &theme, bool &animate_bg
         } else if (line.rfind("box_size=", 0) == 0) {
             const int v = std::atoi(line.c_str() + 9);
             if (v >= 0 && v < static_cast<int>(BoxSizeId::Count)) box.size = static_cast<BoxSizeId>(v);
+        } else if (line.rfind("box_style=", 0) == 0) {
+            const int v = std::atoi(line.c_str() + 10);
+            if (v >= 0 && v < static_cast<int>(BoxStyleId::Count)) box.style = static_cast<BoxStyleId>(v);
         } else if (line.rfind("screen_effects=", 0) == 0) {
             box.screen_effects = (std::atoi(line.c_str() + 15) != 0);
         } else if (line.rfind("effects_speed=", 0) == 0) {

@@ -219,6 +219,30 @@ void SoftText::draw_shadow_clipped(int x, int y, const std::string &text, Rgba c
     draw_clipped(x, y, text, col, clip_w, size, kind);
 }
 
+void SoftText::draw_outlined(int x, int y, const std::string &text, Rgba col, Rgba outline, int size, FontKind kind) {
+    if (outline.a > 0) {
+        draw(x - 1, y, text, outline, size, kind);
+        draw(x + 1, y, text, outline, size, kind);
+        draw(x, y - 1, text, outline, size, kind);
+        draw(x, y + 1, text, outline, size, kind);
+        draw(x + 1, y + 1, text, outline, size, kind);
+    }
+    draw(x, y, text, col, size, kind);
+}
+
+void SoftText::draw_outlined_clipped(int x, int y, const std::string &text, Rgba col, Rgba outline, int clip_w,
+                                     int size, FontKind kind) {
+    if (clip_w <= 0) return;
+    if (outline.a > 0) {
+        draw_clipped(x - 1, y, text, outline, clip_w, size, kind);
+        draw_clipped(x + 1, y, text, outline, clip_w, size, kind);
+        draw_clipped(x, y - 1, text, outline, clip_w, size, kind);
+        draw_clipped(x, y + 1, text, outline, clip_w, size, kind);
+        draw_clipped(x + 1, y + 1, text, outline, clip_w, size, kind);
+    }
+    draw_clipped(x, y, text, col, clip_w, size, kind);
+}
+
 void SoftText::draw_center(int cx, int y, const std::string &text, Rgba col, int size, FontKind kind) {
     const int w = measure_width(text, size, kind);
     draw(cx - w / 2, y, text, col, size, kind);

@@ -1,0 +1,52 @@
+# Luminous Rabbit Release Notes
+
+## v1.9.4
+
+Update your `EBOOT.PBP` via **Update PSP** in the Setup app (saves and settings are kept intact).
+
+### Added
+
+- **Original PC text box style:** new `Box Style` option in **Settings -> Display, Fonts & Audio** lets you switch between `Luminous` (lace & bow card) and `Original PC` — the frosted sky-blue gradient strip with crisp outlined white text and minimal teal-blue advance arrow modeled after the original PC release.
+
+### Changed
+
+- **Cleaner GitHub releases:** release pages now display formatted Markdown notes (matching Ocean Crab's style) instead of a raw one-line commit message.
+
+### Verified
+
+- **Route & decision audit:** checked all 306 compiled `.lrvn` scenarios (`0` missing `OP_CHANGE` targets, `0` invalid `OP_JUMP` targets). All 4 common-route choices (`00_z005`, `00_z008`, `00_z012`, `00_z014`) and route dispatch flags (`Sora`, `Nao`, `Akira`, `Kazuha`, `Motoka`) work properly.
+
+---
+
+## v1.9.3
+
+### Fixed
+
+- **Overlapping characters & giant zoomed-in faces:** `build_psp_data.py` now reads all `char.xp3` and `event.xp3` CSV composite tables (`909` character diff patches + `59` Event CG diff patches) and composites `base + diff` before scaling, fixing 411 character sprites and 59 Event CGs that were previously stretched as standalone face squares.
+- **Stuck characters:** mapped all 10 Japanese character names used in `CLEAR_CHAR` and `MOVE` (`548` script calls across the game) to their sprite prefixes so exiting characters are properly cleared.
+- **Controls remapping:** added a proper `SEL` icon for `Select`, stopped `L`/`R` scene skip from firing simultaneously when remapped to another action, and updated the bottom quick-bar legend to reflect your live remapped buttons.
+
+### Added
+
+- **Theme rename:** renamed `Twilight Lace` to **`Twilight Haruka`**.
+- **HUD toggles:** added `Quick Control Bar` and `Top Status Pill (Scene/Log)` toggles in **Settings -> Display, Fonts & Audio**.
+- **Crash log:** automatically records signals, uncaught exceptions, and unclean exits (last screen, scenario, `pc`, background, voice, and movie) to `data/crash.log`.
+
+---
+
+## v1.9.1
+
+### Fixed
+
+- **Voices cutting off on narration:** advancing to an unvoiced narration line now lets the previous voice clip finish playing cleanly instead of cutting it off immediately.
+- **Skip mode on fresh saves:** `Skip Read Only` now defaults to off so `Skip` works immediately on unread routes, with `Skip Mode: On/Off` toast feedback.
+- **Floating sprite bottoms:** measured bottom transparent padding on sprites so characters (including Sora's `ca10_01l.png`) sit flush with the bottom edge of the screen.
+
+---
+
+## v1.9.0
+
+### Added
+
+- **Fast PSP movie format (`LRMV v1`):** replaces thousands of slow per-frame JPEGs with a single `video.lrmv` file of zlib-compressed `320x180` `RGB565LE` frames for smooth playback on real PSP hardware. `Check & Fix` upgrades legacy JPEG movies automatically.
+- **Optional add-ons notice:** prompts on startup if voice acting (`voice.pak`) or opening movies (`data/movies/`) are missing, with a `Don't Ask Again` toggle.

@@ -81,6 +81,12 @@ enum class BoxSizeId {
     Count = 3,
 };
 
+enum class BoxStyleId {
+    Luminous = 0,  // Soft lace/bow card matching the active theme
+    Original = 1,  // Original Yosuga no Sora PC frosted sky-blue strip + outlined white text
+    Count = 2,
+};
+
 enum class DisplayFontId {
     OpenSans = 0,
     VeraSerif = 1,
@@ -93,6 +99,7 @@ struct TextBoxPrefs {
     int opacity_pct{85};       // 25, 45, 65, 85, 100
     BoxColorId color{BoxColorId::ThemeAuto};
     BoxSizeId size{BoxSizeId::Normal};
+    BoxStyleId style{BoxStyleId::Luminous};
 
     // Original Yosuga no Sora config options
     bool screen_effects{true}; // enables BG crossfades, sprite fade-ins, and @Flash
@@ -171,6 +178,8 @@ float auto_mode_delay_sec(int level); // 0 = off
 int step_box_opacity(int current, int delta);
 BoxColorId step_box_color(BoxColorId current, int delta);
 BoxSizeId step_box_size(BoxSizeId current, int delta);
+const char *box_style_name(BoxStyleId id);
+BoxStyleId step_box_style(BoxStyleId current, int delta);
 DisplayFontId step_display_font(DisplayFontId current, int delta);
 TextBoxPalette resolve_textbox_palette(const UiTheme &theme, const TextBoxPrefs &prefs);
 
