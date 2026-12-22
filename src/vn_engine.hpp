@@ -45,7 +45,13 @@ struct BacklogEntry {
 struct SaveState {
     std::string scenario;
     std::size_t pc{};
+    std::string timestamp;
+    std::string speaker;
+    std::string snippet;
+    std::vector<int> flags;
 };
+
+constexpr int kSaveSlotCount = 6;
 
 class VnEngine {
 public:
@@ -90,6 +96,12 @@ public:
 
     void save_progress() const;
     [[nodiscard]] bool load_progress(SaveState &out) const;
+
+    bool save_slot(int slot) const;
+    bool load_slot(int slot);
+    [[nodiscard]] bool read_slot_meta(int slot, SaveState &out) const;
+    bool delete_slot(int slot) const;
+    [[nodiscard]] bool has_any_slot() const;
 
 private:
     const std::string &str(std::uint32_t id) const;

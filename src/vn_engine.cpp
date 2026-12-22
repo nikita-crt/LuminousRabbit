@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 
 namespace lr {
@@ -1020,21 +1021,117 @@ void VnEngine::load_global_flags() {
     while (in >> id) global_flags_.insert(id);
 }
 
+namespace {
+std::string now_timestamp() {
+    const std::time_t t = std::time(nullptr);
+    std::tm *lt = std::localtime(&t);
+    if (lt == nullptr) return "";
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d", lt->tm_year + 1900, lt->tm_mon + 1, lt->tm_mday,
+                  lt->tm_hour, lt->tm_min);
+    return buf;
+}
+
+std::string sanitize_single_line(std::string s, std::size_t max_len) {
+    for (char &c : s) {
+        if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+    }
+    if (s.size() > max_len) s = s.substr(0, max_len - 2) + "..";
+    return s;
+}
+
+std::string slot_path(const std::string &data_dir, int slot) {
+    return data_dir + "/save_" + std::to_string(slot) + ".dat";
+}
+
+bool write_save_file(const std::string &path, const std::string &scenario, std::size_t pc, const std::string &speaker,
+                     const std::string &line, const std::set<int> &flags) {
+    std::ofstream out(path, std::ios::trunc);
+    if (!out) return false;
+    out << scenario << '\n' << pc << '\n';
+    out << "T " << now_timestamp() << '\n';
+    if (!speaker.empty()) out << "N " << sanitize_single_line(speaker, 32) << '\n';
+    if (!line.empty()) out << "L " << sanitize_single_line(line, 64) << '\n';
+    for (int id : flags) out << "F " << id << '\n';
+    return static_cast<bool>(out);
+}
+
+bool read_save_file(const std::string &path, SaveState &out) {
+    std::ifstream in(path);
+    if (!in) return false;
+    out = SaveState{};
+    if (!std::getline(in, out.scenario)) return false;
+    while (!out.scenario.empty() && (out.scenario.back() == '\r' || out.scenario.back() == '\n')) out.scenario.pop_back();
+    if (out.scenario.empty()) return false;
+    std::string pc_line;
+    if (!std::getline(in, pc_line)) return false;
+    out.pc = static_cast<std::size_t>(std::strtoull(pc_line.c_str(), nullptr, 10));
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+        if (line.rfind("T ", 0) == 0) out.timestamp = line.substr(2);
+        else if (line.rfind("N ", 0) == 0) out.speaker = line.substr(2);
+        else if (line.rfind("L ", 0) == 0) out.snippet = line.substr(2);
+        else if (line.rfind("F ", 0) == 0) out.flags.push_back(std::atoi(line.c_str() + 2));
+    }
+    return true;
+}
+}  // namespace
+
 void VnEngine::save_progress() const {
     if (current_scenario_.empty()) return;
-    std::ofstream out(data_dir_ + "/save.dat", std::ios::trunc);
-    if (!out) return;
-    out << current_scenario_ << '\n' << pc_ << '\n';
-    for (int id : flags_) out << "F " << id << '\n';
+    write_save_file(data_dir_ + "/save.dat", current_scenario_, pc_, speaker_, line_, flags_);
 }
 
 bool VnEngine::load_progress(SaveState &out) const {
-    std::ifstream in(data_dir_ + "/save.dat");
-    if (!in) return false;
-    std::getline(in, out.scenario);
-    while (!out.scenario.empty() && (out.scenario.back() == '\r' || out.scenario.back() == '\n')) out.scenario.pop_back();
-    in >> out.pc;
-    return !out.scenario.empty();
+    return read_save_file(data_dir_ + "/save.dat", out);
+}
+
+bool VnEngine::save_slot(int slot) const {
+    if (slot < 1 || slot > kSaveSlotCount || current_scenario_.empty()) return false;
+    return write_save_file(slot_path(data_dir_, slot), current_scenario_, pc_, speaker_, line_, flags_);
+}
+
+bool VnEngine::read_slot_meta(int slot, SaveState &out) const {
+    if (slot < 1 || slot > kSaveSlotCount) return false;
+    return read_save_file(slot_path(data_dir_, slot), out);
+}
+
+bool VnEngine::delete_slot(int slot) const {
+    if (slot < 1 || slot > kSaveSlotCount) return false;
+    return std::remove(slot_path(data_dir_, slot).c_str()) == 0;
+}
+
+bool VnEngine::has_any_slot() const {
+    SaveState tmp;
+    for (int i = 1; i <= kSaveSlotCount; ++i) {
+        if (read_slot_meta(i, tmp)) return true;
+    }
+    return false;
+}
+
+bool VnEngine::load_slot(int slot) {
+    SaveState saved;
+    if (!read_slot_meta(slot, saved)) return false;
+    flags_.clear();
+    for (int fid : saved.flags) flags_.insert(fid);
+    if (!load_scenario(saved.scenario, 0)) return false;
+    while (pc_ < saved.pc && pc_ < ops_.size()) {
+        const Instruction &ins = ops_[pc_++];
+        if (ins.opcode == OP_CG && !ins.args.empty()) set_bg(str(ins.args[0]), false);
+        else if (ins.opcode == OP_CHAR && ins.args.size() >= 4)
+            set_char(str(ins.args[0]), std::atoi(str(ins.args[1]).c_str()), std::atoi(str(ins.args[2]).c_str()),
+                     std::atoi(str(ins.args[3]).c_str()), false);
+        else if (ins.opcode == OP_CLEAR_CHAR) clear_chars(ins.args.empty() ? "" : str(ins.args[0]));
+        else if (ins.opcode == OP_BGM && !ins.args.empty()) play_bgm(str(ins.args[0]), 0);
+        else if (ins.opcode == OP_STOP_BGM) stop_bgm(0);
+        else if (ins.opcode == OP_BLACKOUT) blackout_ = true;
+        else if (ins.opcode == OP_ON_FLAG && !ins.args.empty()) flags_.insert(std::atoi(str(ins.args[0]).c_str()));
+        else if (ins.opcode == OP_ON_GLOBAL_FLAG && !ins.args.empty())
+            global_flags_.insert(std::atoi(str(ins.args[0]).c_str()));
+    }
+    waiting_ = false;
+    run_until_pause();
+    return true;
 }
 
 }  // namespace lr

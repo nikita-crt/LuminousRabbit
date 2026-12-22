@@ -29,12 +29,23 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "0.7.0";
+constexpr const char *kVersion = "0.8.0";
 
 using Color = lr::UiColor;
 const lr::UiTheme *g_theme = &lr::get_theme(lr::ThemeId::NightRabbit);
 
-enum class Screen { Main, Playing, Museum, Room, PlayNotice, Settings, TextBoxSettings, ControlsSettings };
+enum class Screen {
+    Main,
+    Playing,
+    PauseMenu,
+    SaveLoad,
+    Museum,
+    Room,
+    PlayNotice,
+    Settings,
+    TextBoxSettings,
+    ControlsSettings
+};
 
 struct RoomInfo {
     const char *title;
@@ -525,6 +536,12 @@ int main(int, char **) {
     int box_sel = 0;
     int box_scroll = 0;
     int ctrl_sel = 0;
+    int pause_sel = 0;
+    int slot_sel = 0;
+    bool save_mode = false;
+    Screen save_return_screen = Screen::Main;
+    std::string save_toast;
+    float save_toast_until = 0.f;
 
     std::uint32_t prev_buttons = 0;
     const std::uint32_t start_ticks = SDL_GetTicks();
@@ -564,9 +581,12 @@ int main(int, char **) {
         const std::uint32_t act_prev_scene = ctrl_prefs.swap_lr ? kBtnR : kBtnL;
         const std::uint32_t act_next_scene = ctrl_prefs.swap_lr ? kBtnL : kBtnR;
 
+        const float elapsed = static_cast<float>(SDL_GetTicks() - start_ticks) / 1000.f;
+
         if (screen == Screen::Main) {
-            if (pressed & kBtnUp) main_sel = (main_sel + 3) % 4;
-            if (pressed & kBtnDown) main_sel = (main_sel + 1) % 4;
+            constexpr int kMainRows = 5;
+            if (pressed & kBtnUp) main_sel = (main_sel + kMainRows - 1) % kMainRows;
+            if (pressed & kBtnDown) main_sel = (main_sel + 1) % kMainRows;
             if (pressed & kBtnStart) {
                 museum.refresh();
                 screen = Screen::Museum;
@@ -577,9 +597,19 @@ int main(int, char **) {
                     if (vn.has_data() && vn.start(true)) screen = Screen::Playing;
                     else screen = Screen::PlayNotice;
                 } else if (main_sel == 1) {
+                    if (vn.has_data()) {
+                        save_mode = false;
+                        save_return_screen = Screen::Main;
+                        slot_sel = 0;
+                        save_toast.clear();
+                        screen = Screen::SaveLoad;
+                    } else {
+                        screen = Screen::PlayNotice;
+                    }
+                } else if (main_sel == 2) {
                     museum.refresh();
                     screen = Screen::Museum;
-                } else if (main_sel == 2) {
+                } else if (main_sel == 3) {
                     screen = Screen::Settings;
                 } else {
                     g_running = false;
@@ -598,9 +628,8 @@ int main(int, char **) {
                 if (pressed & act_ok) vn.advance();
                 if (pressed & act_log) vn.toggle_backlog();
                 if (pressed & act_back) {
-                    vn.save_progress();
-                    vn.stop_audio();
-                    screen = Screen::Main;
+                    pause_sel = 0;
+                    screen = Screen::PauseMenu;
                 }
             } else {
                 if (pressed & act_ok) vn.advance();
@@ -610,11 +639,69 @@ int main(int, char **) {
                 if (pressed & act_prev_scene) vn.step_scenario(-1);
                 if (pressed & act_next_scene) vn.step_scenario(1);
                 if (pressed & act_back) {
+                    pause_sel = 0;
+                    screen = Screen::PauseMenu;
+                }
+            }
+        } else if (screen == Screen::PauseMenu) {
+            constexpr int kPauseRows = 5;
+            if (pressed & kBtnUp) pause_sel = (pause_sel + kPauseRows - 1) % kPauseRows;
+            if (pressed & kBtnDown) pause_sel = (pause_sel + 1) % kPauseRows;
+            if (pressed & act_back) screen = Screen::Playing;
+            if (pressed & act_ok) {
+                if (pause_sel == 0) {
+                    screen = Screen::Playing;
+                } else if (pause_sel == 1) {
+                    save_mode = true;
+                    save_return_screen = Screen::PauseMenu;
+                    slot_sel = 0;
+                    save_toast.clear();
+                    screen = Screen::SaveLoad;
+                } else if (pause_sel == 2) {
+                    save_mode = false;
+                    save_return_screen = Screen::PauseMenu;
+                    slot_sel = 0;
+                    save_toast.clear();
+                    screen = Screen::SaveLoad;
+                } else if (pause_sel == 3) {
+                    vn.toggle_backlog();
+                    screen = Screen::Playing;
+                } else {
                     vn.save_progress();
                     vn.stop_audio();
                     screen = Screen::Main;
                 }
             }
+        } else if (screen == Screen::SaveLoad) {
+            const int col = slot_sel % 2;
+            const int row = slot_sel / 2;
+            if (pressed & (kBtnLeft | kBtnRight)) slot_sel = row * 2 + (col ^ 1);
+            if (pressed & kBtnUp) slot_sel = ((row + 2) % 3) * 2 + col;
+            if (pressed & kBtnDown) slot_sel = ((row + 1) % 3) * 2 + col;
+            if (pressed & kBtnSquare) {
+                if (vn.delete_slot(slot_sel + 1)) {
+                    save_toast = "Deleted Slot " + std::to_string(slot_sel + 1);
+                    save_toast_until = elapsed + 2.0f;
+                }
+            }
+            if (pressed & act_ok) {
+                const int slot = slot_sel + 1;
+                if (save_mode) {
+                    if (vn.save_slot(slot)) {
+                        save_toast = "Saved to Slot " + std::to_string(slot) + "!";
+                        save_toast_until = elapsed + 2.0f;
+                    }
+                } else {
+                    vn.stop_audio();
+                    if (vn.load_slot(slot)) {
+                        screen = Screen::Playing;
+                    } else {
+                        save_toast = "Slot " + std::to_string(slot) + " is empty";
+                        save_toast_until = elapsed + 1.8f;
+                    }
+                }
+            }
+            if (pressed & act_back) screen = save_return_screen;
         } else if (screen == Screen::Museum) {
             const int col = museum_sel % 2;
             const int row = museum_sel / 2;
@@ -794,9 +881,30 @@ int main(int, char **) {
             if (pressed & act_back) screen = Screen::Settings;
         }
 
-        const float elapsed = static_cast<float>(SDL_GetTicks() - start_ticks) / 1000.f;
         if (screen == Screen::Playing) {
             vn.render(elapsed);
+            SDL_RenderPresent(renderer);
+            SDL_Delay(16);
+            continue;
+        }
+
+        if (screen == Screen::PauseMenu) {
+            const auto &t = *g_theme;
+            lr::SoftText &st = lr::soft_text();
+            vn.render(elapsed);
+            lr::ui_fill(renderer, 0, 0, kScreenW, kScreenH, {14, 18, 38, 122});
+            lr::ui_draw_double_card(renderer, 126, 30, 228, 212, 14, t.panel_bg, t.accent, t.panel_inner,
+                                    t.panel_shadow);
+            lr::ui_draw_ribbon_bow(renderer, 240, 30, t.accent, t.ribbon_center);
+            st.draw_center(240, 44, "Paused", t.text, 16, lr::FontKind::Title);
+            lr::ui_draw_lace_divider(renderer, 148, 66, 184, t.divider, t.accent);
+
+            draw_button(renderer, 146, 76, 188, 26, "Resume", pause_sel == 0, t.accent);
+            draw_button(renderer, 146, 107, 188, 26, "Save Game", pause_sel == 1, t.mint);
+            draw_button(renderer, 146, 138, 188, 26, "Load Game", pause_sel == 2, t.lavender);
+            draw_button(renderer, 146, 169, 188, 26, "Backlog (Log)", pause_sel == 3, t.gold);
+            draw_button(renderer, 146, 200, 188, 26, "Title Screen", pause_sel == 4, t.warn);
+
             SDL_RenderPresent(renderer);
             SDL_Delay(16);
             continue;
@@ -825,24 +933,25 @@ int main(int, char **) {
         lr::draw_theme_background(renderer, t, stars, elapsed, animate_bg);
 
         if (screen == Screen::Main) {
-            draw_title(24, 12, "Luminous Rabbit");
-            draw_subtitle(26, 36, "Yosuga no Sora  ·  PSP Engine v0.7.0",
+            draw_title(24, 10, "Luminous Rabbit");
+            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v0.8.0",
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill
-            lr::ui_fill_round_rect(renderer, 24, 56, 224, 19, 9, t.warn_bg);
-            lr::ui_stroke_round_rect(renderer, 24, 56, 224, 19, 9, t.warn);
-            st.draw_center(136, 59, "18+ NSFW  ·  Sensitive themes", t.warn, 10, lr::FontKind::Body);
+            lr::ui_fill_round_rect(renderer, 24, 52, 224, 19, 9, t.warn_bg);
+            lr::ui_stroke_round_rect(renderer, 24, 52, 224, 19, 9, t.warn);
+            st.draw_center(136, 55, "18+ NSFW  ·  Sensitive themes", t.warn, 10, lr::FontKind::Body);
 
             char play_label[64];
             if (vn.has_data())
                 std::snprintf(play_label, sizeof play_label, "Play  (%zu scenes)", vn.scenario_count());
             else
                 std::snprintf(play_label, sizeof play_label, "Play  (no data yet)");
-            draw_button(renderer, 24, 86, 224, 30, play_label, main_sel == 0, t.accent);
-            draw_button(renderer, 24, 122, 224, 30, "Digital Museum", main_sel == 1, t.lavender);
-            draw_button(renderer, 24, 158, 224, 30, "Settings", main_sel == 2, t.gold);
-            draw_button(renderer, 24, 194, 224, 30, "Exit", main_sel == 3, t.warn);
+            draw_button(renderer, 24, 80, 224, 27, play_label, main_sel == 0, t.accent);
+            draw_button(renderer, 24, 112, 224, 27, "Load Game", main_sel == 1, t.mint);
+            draw_button(renderer, 24, 144, 224, 27, "Digital Museum", main_sel == 2, t.lavender);
+            draw_button(renderer, 24, 176, 224, 27, "Settings", main_sel == 3, t.gold);
+            draw_button(renderer, 24, 208, 224, 27, "Exit", main_sel == 4, t.warn);
 
             // Elegant lolita-lace framed logo card on the right
             lr::ui_draw_double_card(renderer, 296, 54, 158, 158, 14, t.logo_card_bg, t.logo_card_border,
@@ -854,7 +963,57 @@ int main(int, char **) {
             }
             st.draw_center(375, 217, "provisional logo", t.muted, 10, lr::FontKind::Body);
 
-            draw_footer(renderer, "D-Pad: Move    X: Open    START: Museum", kVersion);
+            draw_footer(renderer, "D-Pad: Move    Confirm: Open    START: Museum", kVersion);
+        } else if (screen == Screen::SaveLoad) {
+            draw_title(24, 8, save_mode ? "Save Game" : "Load Game");
+            if (!save_toast.empty() && elapsed < save_toast_until) {
+                lr::ui_fill_round_rect(renderer, 300, 12, 158, 20, 10, t.mint);
+                st.draw_center(379, 15, save_toast, {255, 255, 255, 255}, 10, lr::FontKind::Body);
+            } else {
+                draw_subtitle(26, 32, save_mode ? "Choose a slot to save your progress" : "Select a saved slot to continue",
+                              t.light_ui ? Color{242, 248, 255, 255} : t.muted);
+            }
+
+            for (int i = 0; i < lr::kSaveSlotCount; ++i) {
+                const int col = i % 2;
+                const int row = i / 2;
+                const int sx = 22 + col * 224;
+                const int sy = 56 + row * 62;
+                const bool sel = (i == slot_sel);
+
+                lr::SaveState meta;
+                const bool used = vn.read_slot_meta(i + 1, meta);
+                const Color accent = used ? (save_mode ? t.mint : t.accent) : t.btn_border_idle;
+                const Color body = sel ? (t.light_ui ? Color{255, 255, 255, 250} : Color{42, 46, 88, 244}) : t.panel_bg;
+
+                lr::ui_draw_double_card(renderer, sx, sy, 212, 54, 10, body, sel ? accent : t.btn_border_idle,
+                                        sel ? Color{accent.r, accent.g, accent.b, 92} : t.panel_inner, t.panel_shadow);
+                char slot_lbl[24];
+                std::snprintf(slot_lbl, sizeof slot_lbl, "Slot %d", i + 1);
+                if (sel) {
+                    lr::ui_draw_ribbon_bow(renderer, sx + 16, sy + 13, accent,
+                                           t.light_ui ? Color{255, 255, 255, 255} : t.gold);
+                } else {
+                    lr::ui_draw_diamond(renderer, sx + 16, sy + 13, 2, used ? accent : t.divider);
+                }
+                st.draw(sx + 28, sy + 5, slot_lbl, t.text, 11, lr::FontKind::Title);
+
+                if (used) {
+                    if (!meta.timestamp.empty()) {
+                        const int tw = st.measure_width(meta.timestamp, 9, lr::FontKind::Body);
+                        st.draw(sx + 202 - tw, sy + 7, meta.timestamp, t.muted, 9, lr::FontKind::Body);
+                    }
+                    std::string line1 = meta.scenario;
+                    if (!meta.speaker.empty()) line1 += "  ·  " + meta.speaker;
+                    st.draw(sx + 14, sy + 22, truncate_str(line1, 30), accent, 10, lr::FontKind::Body);
+                    st.draw(sx + 14, sy + 36, truncate_str(meta.snippet, 33), t.muted, 9, lr::FontKind::Body);
+                } else {
+                    st.draw_center(sx + 106, sy + 28, "— Empty Slot —", t.muted, 10, lr::FontKind::Italic);
+                }
+            }
+
+            draw_footer(renderer, save_mode ? "D-Pad: Select    Confirm: Save    Square: Delete    Back: Return"
+                                            : "D-Pad: Select    Confirm: Load    Square: Delete    Back: Return");
         } else if (screen == Screen::Museum) {
             draw_title(24, 10, "Digital Museum");
             draw_subtitle(26, 34, "No game files bundled  ·  local PC data only",

@@ -101,4 +101,12 @@
     - Opción `Swap L / R Scene Skip`, preset rápido **`Western (X / O)` ↔ `Japan (O / X)`** y botón **`Reset Defaults`**.
     - Los controles elegidos funcionan dinámicamente en **todo** el launcher y gameplay.
   - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), host Linux (0 warnings) y capturas `v7_01_settings.png` y `v7_02_controls.png`.
-- Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario y probar en PSP real / preparar release.
+- **Menú de Pausa y Guardado / Carga de 6 slots (`v0.8.0`, 2026-12-21)**:
+  - `src/vn_engine.hpp` / `src/vn_engine.cpp` + `src/main.cpp`:
+    - **6 slots manuales** (`data/save_1.dat`..`data/save_6.dat`) además del auto-guardado `data/save.dat`.
+    - Cada slot guarda escenario, `pc`, banderas de ruta (`F <id>`), fecha/hora real (`YYYY-MM-DD HH:MM`), personaje y extracto de la línea.
+    - **Menú de Pausa en juego** (al pulsar `Back`/`O`/`Esc`): `Resume`, `Save Game`, `Load Game`, `Backlog (Log)`, `Title Screen`.
+    - Botón **`Load Game`** añadido en la pantalla de inicio y aviso visual (`Saved to Slot N!` / `Deleted Slot N`) en la cuadrícula 2×3.
+    - Borrado de slot con **`Cuadrado`** (`S` en PC).
+  - Verificado: `build/EBOOT.PBP` (`6.6 MB`, 0 warnings), binario Linux `/mnt/BIG_GAMES/YosugaNoSoraPSP-work/bin/LuminousRabbit` (0 warnings) y capturas `v8_01_home.png`, `v8_02_pause.png` y `v8_03_save_grid.png`.
+- Siguiente paso: reemplazar el logo provisional cuando llegue el dibujo a mano del usuario, corregir cualquier bug que encuentre al jugar y preparar el release.
