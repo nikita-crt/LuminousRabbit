@@ -746,6 +746,15 @@ bool VnEngine::is_audio_playing() const {
     return Mix_PlayingMusic() != 0 || Mix_Playing(kChSfx) > 0;
 }
 
+bool VnEngine::is_voice_playing() const {
+    if (!audio_ready_) return false;
+    bool playing = false;
+    SDL_LockAudio();
+    playing = (g_voice_stream != nullptr && !g_voice_stream->finished);
+    SDL_UnlockAudio();
+    return playing;
+}
+
 bool VnEngine::play_file_bgm(const std::string &full_path, const std::string &label) {
     if (!audio_ready_ || full_path.empty()) return false;
     Mix_Music *next = Mix_LoadMUS(full_path.c_str());
@@ -1825,12 +1834,21 @@ void VnEngine::render(float elapsed, bool paused) {
         line_done_elapsed_ = elapsed;
     }
 
-    const float auto_delay = auto_mode_delay_sec(textbox_prefs_.auto_speed);
+    // Auto Mode: always works when toggled with START (even if Settings auto_speed is 0/default -> 2.6s),
+    // and waits for active voice lines to finish before starting the reading pause!
+    const float raw_auto = auto_mode_delay_sec(textbox_prefs_.auto_speed);
+    const float auto_delay = auto_mode_ ? (raw_auto > 0.f ? raw_auto : 2.6f) : raw_auto;
     if (!paused && auto_mode_ && auto_delay > 0.f && waiting_ && line_fully_shown_ && !choosing_ && !backlog_open_) {
-        if (elapsed - line_done_elapsed_ >= auto_delay) {
+        if (is_voice_playing()) {
+            // Keep resetting the post-voice pause clock until the voice line finishes speaking.
+            line_done_elapsed_ = elapsed;
+        } else if (elapsed - line_done_elapsed_ >= auto_delay) {
             waiting_ = false;
             run_until_pause();
-            save_progress();
+            if (++lines_since_autosave_ >= 10) {
+                lines_since_autosave_ = 0;
+                save_progress();
+            }
         }
     }
 

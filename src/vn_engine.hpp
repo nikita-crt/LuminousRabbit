@@ -142,6 +142,7 @@ public:
     bool play_file_se(const std::string &full_path, const std::string &label);
     void stop_audio();
     [[nodiscard]] bool is_audio_playing() const;
+    [[nodiscard]] bool is_voice_playing() const;
     [[nodiscard]] const std::string &playing_label() const { return playing_label_; }
     [[nodiscard]] bool has_save_file() const;
 
@@ -154,7 +155,12 @@ public:
     void replay_voice();
     void toggle_auto_mode() {
         auto_mode_ = !auto_mode_;
-        if (auto_mode_) skip_mode_ = false;
+        if (auto_mode_) {
+            skip_mode_ = false;
+            show_toast("Auto Mode: On", 1.2f);
+        } else {
+            show_toast("Auto Mode: Off", 1.2f);
+        }
     }
     void toggle_skip_mode() {
         skip_mode_ = !skip_mode_;
