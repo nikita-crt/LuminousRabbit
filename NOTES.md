@@ -2,7 +2,7 @@
 
 ## 2026-12-21 — arranque del proyecto
 
-- Repo `santiagoarce-rgb/LuminousRabbit` creado en **privado** (con aviso 18+ / NSFW y contenido sensible en `README.md`).
+- Repo `nikita-crt/LuminousRabbit` creado en **privado** (con aviso 18+ / NSFW y contenido sensible en `README.md`).
 - Espacio verificado: SSD `/` con `8.2 GB` libres, HDD `/mnt/BIG_GAMES` con `101 GB` libres (`30 GB` RAM, `16` hilos).
 - `pspdev` (`v20261203` oficial precompilado) instalado en `/mnt/BIG_GAMES/pspdev`.
 - Carpeta de trabajo en `/mnt/BIG_GAMES/YosugaNoSoraPSP-work`.

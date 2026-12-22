@@ -5,7 +5,7 @@
 # Luminous Rabbit
 
 **Yosuga no Sora** (PC · Sphere · KiriKiri 2), ported as a native homebrew engine & launcher for **PlayStation Portable (PSP / PPSSPP)** and Linux PC.<br>
-Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/santiagoarce-rgb/OceanCrab), built strictly from the player's own PC copy.
+Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/nikita-crt/OceanCrab), built strictly from the player's own PC copy.
 
 ![Platform](https://img.shields.io/badge/platform-PSP%20%7C%20PPSSPP%20%7C%20Linux-informational)
 ![Language](https://img.shields.io/badge/engine-C%20%2F%20C%2B%2B%20%28pspdev%29-00599C)
@@ -137,7 +137,7 @@ cmake --build build
 
 ## Credits
 
-- Launcher & Digital Museum design inspired by **[Ocean Crab](https://github.com/santiagoarce-rgb/OceanCrab)**, **[Cyborg Kitty](https://github.com/santiagoarce-rgb/CyborgKitty)**, **[Spooky Cerberus](https://github.com/santiagoarce-rgb/SpookyCerberus)**, and **[Gay Unicorn](https://github.com/santiagoarce-rgb/GayUnicorn)**.
+- Launcher & Digital Museum design inspired by **[Ocean Crab](https://github.com/nikita-crt/OceanCrab)**, **[Cyborg Kitty](https://github.com/nikita-crt/CyborgKitty)**, **[Spooky Cerberus](https://github.com/nikita-crt/SpookyCerberus)**, and **[Gay Unicorn](https://github.com/nikita-crt/GayUnicorn)**.
 - Built with the open-source **[pspdev](https://github.com/pspdev/pspdev)** SDK, `SDL2`, `SDL2_ttf`, `SDL2_image`, and `SDL2_mixer`.
 - Bundled UI fonts: Open Sans (SIL OFL) & Bitstream Vera Serif (permissive).
 
