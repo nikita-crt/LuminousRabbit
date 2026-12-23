@@ -24,11 +24,15 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/ni
 
 ## Screenshots
 
-*(Launcher & Digital Museum previews only — zero copyrighted or NSFW game assets are included in this repository.)*
+*(Safe-for-work engine previews showing the launcher, Digital Museum, and visual novel runtime running a local copy — zero game files are included in this repository.)*
 
 <p align="center">
   <img src="docs/screenshots/home-sora-summer.png" width="48%" alt="Luminous Rabbit Home — Sora Summer theme">
   <img src="docs/screenshots/home-twilight-haruka.png" width="48%" alt="Luminous Rabbit Home — Twilight Haruka theme">
+</p>
+<p align="center">
+  <img src="docs/screenshots/gameplay-twilight.png" width="48%" alt="In-game dialogue preview — Twilight Haruka theme">
+  <img src="docs/screenshots/save-slots.png" width="48%" alt="36-slot save & load menu">
 </p>
 <p align="center">
   <img src="docs/screenshots/music-player.png" width="48%" alt="Music & SFX — 2000s Summer Piano Player">
