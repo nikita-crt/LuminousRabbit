@@ -1,5 +1,13 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.10
+
+### Added
+
+- **Unified *Luminous Series* PSP XMB art:** refreshed `PIC1.PNG` (`480×272`) and `ICON0.PNG` (`144×80`) with the matching **Luminous Series** layout, Bitstream Vera Serif + Open Sans typography, soft radial halos, rounded double border, and crisp glow around the bunny mascot.
+
+---
+
 ## v1.9.9
 
 ### Added
