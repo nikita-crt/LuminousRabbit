@@ -22,6 +22,19 @@ Includes a **Digital Museum** in the style of [Ocean Crab](https://github.com/ni
 >
 > **This repository contains ZERO copyrighted, NSFW, or explicit game content** — only original engine code, asset conversion tools, documentation, open-source embedded fonts, and the original Luminous Rabbit logo. You must supply your own legally obtained PC copy to build and run it.
 
+## Screenshots
+
+*(Launcher & Digital Museum previews only — zero copyrighted or NSFW game assets are included in this repository.)*
+
+<p align="center">
+  <img src="docs/screenshots/home-sora-summer.png" width="48%" alt="Luminous Rabbit Home — Sora Summer theme">
+  <img src="docs/screenshots/home-twilight-haruka.png" width="48%" alt="Luminous Rabbit Home — Twilight Haruka theme">
+</p>
+<p align="center">
+  <img src="docs/screenshots/music-player.png" width="48%" alt="Music & SFX — 2000s Summer Piano Player">
+  <img src="docs/screenshots/gallery-icons.png" width="48%" alt="Digital Museum UI with real PlayStation button icons">
+</p>
+
 ## Overview
 
 *Yosuga no Sora* was released on Windows using the **KiriKiri 2 (TVP / KAG)** engine. Because no official PSP version exists, **Luminous Rabbit** provides:
