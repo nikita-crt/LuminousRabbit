@@ -233,6 +233,21 @@ struct VoiceStream {
 };
 
 VoiceStream *g_voice_stream = nullptr;
+SDL_mutex *g_voice_mtx = nullptr;
+
+inline void ensure_voice_mutex() {
+    if (g_voice_mtx == nullptr) g_voice_mtx = SDL_CreateMutex();
+}
+
+struct VoiceLock {
+    VoiceLock() {
+        ensure_voice_mutex();
+        if (g_voice_mtx != nullptr) SDL_LockMutex(g_voice_mtx);
+    }
+    ~VoiceLock() {
+        if (g_voice_mtx != nullptr) SDL_UnlockMutex(g_voice_mtx);
+    }
+};
 
 static int clamp_s16(int v) {
     if (v > 32767) return 32767;
@@ -289,7 +304,11 @@ void postmix_spectrum_cb(void *, Uint8 *stream, int len) {
     const int bytes_per_frame = g_mix_channels * static_cast<int>(sizeof(std::int16_t));
     const int frames = len / bytes_per_frame;
     auto *pcm = reinterpret_cast<std::int16_t *>(stream);
-    mix_voice_stream_into(pcm, frames, g_mix_channels, g_mix_freq);
+    if (g_voice_mtx != nullptr) {
+        SDL_LockMutex(g_voice_mtx);
+        mix_voice_stream_into(pcm, frames, g_mix_channels, g_mix_freq);
+        SDL_UnlockMutex(g_voice_mtx);
+    }
     audio_spectrum_feed_pcm(pcm, frames, g_mix_channels, g_mix_freq);
 }
 
@@ -806,9 +825,10 @@ bool VnEngine::is_audio_playing() const {
 bool VnEngine::is_voice_playing() const {
     if (!audio_ready_) return false;
     bool playing = false;
-    SDL_LockAudio();
-    playing = (g_voice_stream != nullptr && !g_voice_stream->finished);
-    SDL_UnlockAudio();
+    {
+        VoiceLock lock;
+        playing = (g_voice_stream != nullptr && !g_voice_stream->finished);
+    }
     return playing;
 }
 
@@ -1058,10 +1078,11 @@ void VnEngine::stop_env_se() {
 
 void VnEngine::stop_voice() {
     VoiceStream *old = nullptr;
-    SDL_LockAudio();
-    old = g_voice_stream;
-    g_voice_stream = nullptr;
-    SDL_UnlockAudio();
+    {
+        VoiceLock lock;
+        old = g_voice_stream;
+        g_voice_stream = nullptr;
+    }
     delete old;
     last_voice_dur_sec_ = 0.f;
 }
@@ -1099,10 +1120,11 @@ void VnEngine::play_voice(const std::string &name) {
     last_voice_dur_sec_ = next->duration_sec;
     apply_volumes();
     VoiceStream *old = nullptr;
-    SDL_LockAudio();
-    old = g_voice_stream;
-    g_voice_stream = next;
-    SDL_UnlockAudio();
+    {
+        VoiceLock lock;
+        old = g_voice_stream;
+        g_voice_stream = next;
+    }
     delete old;
 }
 
@@ -2062,7 +2084,9 @@ void VnEngine::render(float elapsed, bool paused) {
         const int pw = (show_auto || skip_mode_) ? 166 : 124;
         ui_fill_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_bg);
         ui_stroke_round_rect(renderer_, kScreenW - pw - 10, 6, pw, 18, 9, pill_out);
-        st.draw(kScreenW - pw, 9, current_scenario_, muted_c, 10, FontKind::Body);
+        std::string pill_sc = current_scenario_;
+        if (pill_sc.size() > 10u) pill_sc = pill_sc.substr(0, 9u) + "..";
+        st.draw(kScreenW - pw, 9, pill_sc, muted_c, 10, FontKind::Body);
         if (skip_mode_) st.draw(kScreenW - 88, 9, "Skip", pal.accent, 10, FontKind::Body);
         else if (show_auto) st.draw(kScreenW - 88, 9, "Auto", pal.accent, 10, FontKind::Body);
         st.draw(kScreenW - 50, 9, "Log", pal.accent, 10, FontKind::Body);
@@ -2129,10 +2153,11 @@ bool VnEngine::write_state_file(const std::string &path) const {
 bool VnEngine::load_state_file(const std::string &path) {
     SaveState saved;
     if (!read_save_file(path, saved)) return false;
-    flags_.clear();
-    for (int fid : saved.flags) flags_.insert(fid);
     if (!load_scenario(saved.scenario, 0, false)) return false;
-    while (pc_ < saved.pc && pc_ < ops_.size()) {
+    // Replay visual/audio state up to saved.pc without letting unchosen branch flags corrupt saved.flags.
+    const std::size_t target_pc = std::min(saved.pc, ops_.size());
+    const std::size_t replay_end = (target_pc > 0 && ops_[target_pc - 1].opcode == OP_TEXT) ? (target_pc - 1) : target_pc;
+    while (pc_ < replay_end) {
         const Instruction &ins = ops_[pc_++];
         if (ins.opcode == OP_CG && !ins.args.empty()) {
             const std::string cg = str(ins.args[0]);
@@ -2149,10 +2174,20 @@ bool VnEngine::load_state_file(const std::string &path) {
         else if (ins.opcode == OP_STOP_ENV_SE) stop_env_se();
         else if (ins.opcode == OP_TONE && !ins.args.empty()) set_tone(str(ins.args[0]));
         else if (ins.opcode == OP_BLACKOUT) blackout_ = true;
-        else if (ins.opcode == OP_ON_FLAG && !ins.args.empty()) flags_.insert(std::atoi(str(ins.args[0]).c_str()));
-        else if (ins.opcode == OP_ON_GLOBAL_FLAG && !ins.args.empty())
-            global_flags_.insert(std::atoi(str(ins.args[0]).c_str()));
     }
+    flags_.clear();
+    for (int fid : saved.flags) flags_.insert(fid);
+    if (target_pc > 0 && ops_[target_pc - 1].opcode == OP_TEXT && ops_[target_pc - 1].args.size() >= 3) {
+        const Instruction &txt = ops_[target_pc - 1];
+        pc_ = target_pc;
+        speaker_ = to_ascii_safe(str(txt.args[0]));
+        voice_ = str(txt.args[1]);
+        line_ = to_ascii_safe(str(txt.args[2]));
+        waiting_ = true;
+        line_fully_shown_ = true;
+        return true;
+    }
+    pc_ = target_pc;
     waiting_ = false;
     run_until_pause();
     return true;

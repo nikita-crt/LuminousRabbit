@@ -1,5 +1,15 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.11
+
+### Fixed
+- **Audio-thread crash (`SIGBUS` / `SIGSEGV` in `ov_read`)**: synced the `SDL_mutex` (`g_voice_mtx` / `VoiceLock`) fix from the newer Luminous Series ports into `LuminousRabbit`.
+- **Exact save/load restoration**: `load_state_file()` now restores the exact saved dialogue line and flags without replaying `OP_ON_FLAG` unconditionally.
+- **Setup GUI PSP-label routing**: fixed `resolve_install_target()` so drives labeled `PSP` always install into `PSP/GAME/LuminousRabbit/`.
+- **AppImage parity**: `LuminousRabbitSetup-x86_64.AppImage` now bundles `EBOOT.PBP` inside `usr/bin/EBOOT.PBP`.
+
+---
+
 ## v1.9.10
 
 ### Added

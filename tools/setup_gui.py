@@ -34,7 +34,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.10"
+APP_VERSION = "1.9.11"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -426,6 +426,11 @@ def resolve_install_target(raw_path: Path) -> tuple[Path, bool]:
     # Selected the root of a PSP Memory Stick (e.g. E:\ or /run/media/user/PSP)
     if _is_psp_root(p):
         return p / "PSP" / "GAME" / "LuminousRabbit", True
+    # Guard against a PSP drive labeled "PSP" when user picks <drive>/GAME or <drive>/GAME/<App>
+    if p.name.upper() == "GAME" and _is_psp_root(p.parent):
+        return p.parent / "PSP" / "GAME" / "LuminousRabbit", True
+    if p.parent.name.upper() == "GAME" and _is_psp_root(p.parent.parent):
+        return p.parent.parent / "PSP" / "GAME" / p.name, True
 
     # Selected E:\PSP directly (has GAME/ inside it)
     try:

@@ -111,6 +111,14 @@ mv "$SETUP_STAGE/dist/LuminousRabbitSetup" "$APPDIR/usr/lib/setup"
 cp "$WORK/tlg2png" "$APPDIR/usr/bin/tlg2png"
 chmod +x "$APPDIR/usr/bin/tlg2png" "$APPDIR/usr/lib/setup/LuminousRabbitSetup"
 
+if [[ -n "${EBOOT_PATH:-}" && -f "$EBOOT_PATH" ]]; then
+  cp "$EBOOT_PATH" "$APPDIR/usr/bin/EBOOT.PBP"
+  echo "Bundled EBOOT.PBP from $EBOOT_PATH"
+elif [[ -f "$ROOT/build/EBOOT.PBP" ]]; then
+  cp "$ROOT/build/EBOOT.PBP" "$APPDIR/usr/bin/EBOOT.PBP"
+  echo "Bundled EBOOT.PBP from $ROOT/build/EBOOT.PBP"
+fi
+
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
