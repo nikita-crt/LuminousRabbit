@@ -1,5 +1,12 @@
 # Luminous Rabbit Release Notes
 
+## v1.9.13
+
+### Changed
+- **Right-aligned XMB `PIC1.PNG`:** moved all title text, divider, and bunny art to the right (matching the rest of the Luminous Series) so the PSP XMB game icon never covers them.
+
+---
+
 ## v1.9.12
 
 ### Improved
