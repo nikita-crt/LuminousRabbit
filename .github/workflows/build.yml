@@ -107,6 +107,7 @@ jobs:
             --add-data "tools/pack_pak.py;." `
             --add-data "tools/pack_movie.py;." `
             --add-data "tools/convert_movies.py;." `
+            --add-data "tools/setup_base.py;." `
             --add-data "assets/logo_120.png;." `
             --add-binary "dist_win/tlg2png.exe;." `
             --add-binary "dist_win/*.dll;." `

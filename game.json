@@ -1,0 +1,13 @@
+{
+  "slug": "LuminousRabbit",
+  "title": "Luminous Rabbit",
+  "desktop_name": "Luminous Rabbit Setup",
+  "desktop_comment": "Install Yosuga no Sora on PSP and PC (bring your own game data)",
+  "game_name": "Yosuga no Sora",
+  "engine": "KiriKiri 2",
+  "accent": "#6B9BFF",
+  "min_scripts": 300,
+  "has_voices": true,
+  "has_videos": true,
+  "video_source": "lrmv"
+}

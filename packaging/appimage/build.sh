@@ -103,6 +103,7 @@ PY="${PYTHON:-python3}"
   --add-data "$ROOT/tools/kag_compile.py:." \
   --add-data "$ROOT/tools/build_psp_data.py:." \
   --add-data "$ROOT/tools/pack_pak.py:." \
+  --add-data "$ROOT/tools/setup_base.py:." \
   --add-data "$ROOT/tools/pack_movie.py:." \
   --add-data "$ROOT/tools/convert_movies.py:." \
   --add-data "$ROOT/assets/logo_120.png:." \
@@ -150,16 +151,7 @@ esac
 EOF
 chmod +x "$APPDIR/AppRun"
 
-cat > "$APPDIR/LuminousRabbitSetup.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=Luminous Rabbit Setup
-Comment=Install & Update Luminous Rabbit on PSP and PC (bring your own game data)
-Exec=LuminousRabbitSetup
-Icon=luminousrabbit
-Categories=Game;
-Terminal=false
-EOF
+"$PY" "$ROOT/tools/gen_desktop.py" "$ROOT/game.json" "$APPDIR/LuminousRabbitSetup.desktop"
 
 cp "$ROOT/assets/logo_120.png" "$APPDIR/luminousrabbit.png"
 cp "$ROOT/assets/logo_120.png" "$APPDIR/.DirIcon"
