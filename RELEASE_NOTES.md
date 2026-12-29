@@ -1,3 +1,9 @@
+## v1.9.24
+
+- Added **Screen Mode** (`Original 4:3` default / `Cropped (Fill)` / `Stretched`, saved as `aspect_mode` in `ui.cfg`) with a centered `362×272` `4:3` stage matching the native `800×600` PC release.
+- Updated `Original` textbox to match *Yosuga no Sora* PC: **speaker name + mini speaker icon inside top-left** (removed outer floating tab), subtle top-right close glyph, and width fitted to the `4:3` stage (`350px`).
+- Wired `OP_ZOOM` smooth background scaling and dynamic `OP_CAMERA` pan margin inside the clipped stage.
+
 ## v1.9.23
 
 - Synced all 3 version strings to **`v1.9.23`** (fixed hardcoded `v1.9.10` subtitle and stale `kVersion = "1.9.16"` so subtitle and footer always read `kVersion`).
