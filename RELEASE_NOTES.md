@@ -1,3 +1,11 @@
+## v1.9.25
+
+- Synced `kVersion` and installer `APP_VERSION` to **`1.9.25`**.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v1.9.24
 
 - Added **Screen Mode** (`Original 4:3` default / `Cropped (Fill)` / `Stretched`, saved as `aspect_mode` in `ui.cfg`) with a centered `362×272` `4:3` stage matching the native `800×600` PC release.
