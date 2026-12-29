@@ -8,7 +8,7 @@ Bring your legal PC copy of **Yosuga no Sora** (KiriKiri 2 `.xp3`) to **PSP**, *
 
 ![Platform](https://img.shields.io/badge/platform-PSP%20%7C%20PPSSPP%20%7C%20Windows%20%7C%20Linux-informational)
 ![Engine](https://img.shields.io/badge/engine-C%2B%2B17%20%2F%20SDL2-00599C)
-![Version](https://img.shields.io/badge/version-v1.9.25-blue)
+![Version](https://img.shields.io/badge/version-v1.9.26-blue)
 ![Assets](https://img.shields.io/badge/game%20files-not%20included-green)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
