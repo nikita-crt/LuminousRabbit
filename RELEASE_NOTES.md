@@ -1,3 +1,11 @@
+## v1.9.22
+
+- Added `kMaxSeOggBytes` (`320 KB`) guard before `Mix_LoadWAV()` in `play_se()` / `play_env_se()` to skip 7 oversized SE clips (`324–703 KB`) that can stall or OOM the PSP.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v1.9.21
 
 - Fixed the 1-frame Auto Mode text flicker when advancing to the next line.
