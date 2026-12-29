@@ -63,7 +63,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.9.16";
+constexpr const char *kVersion = "1.9.23";
 
 // Lightweight crash log + unclean-exit breadcrumb (works on PSP, Linux & Windows).
 // Keeps crash.log at <data_dir>/crash.log and tracks last state in <data_dir>/last_session.txt.
@@ -2373,7 +2373,9 @@ int main(int argc, char **argv) {
 
         if (screen == Screen::Main) {
             draw_title(24, 10, "Luminous Rabbit");
-            draw_subtitle(26, 33, "Yosuga no Sora  ·  PSP Engine v1.9.10",
+            char sub_buf[96];
+            std::snprintf(sub_buf, sizeof sub_buf, "Yosuga no Sora  ·  PSP Engine v%s", kVersion);
+            draw_subtitle(26, 33, sub_buf,
                           t.light_ui ? Color{242, 248, 255, 255} : t.muted);
 
             // Delicate rounded 18+ content warning pill

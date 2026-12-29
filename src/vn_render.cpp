@@ -657,9 +657,11 @@ void VnEngine::render(float elapsed, bool paused) {
     const UiTheme &theme = (active_theme_ != nullptr)
                                ? *active_theme_
                                : get_theme(light_theme_ ? ThemeId::SoraSky8Bit : ThemeId::NightRabbit);
-    draw_styled_textbox(renderer_, theme, textbox_prefs_, speaker_, line_, elapsed,
-                        waiting_ && line_fully_shown_, ended_, vis_chars);
-    render_quick_bar(theme);
+    if (!bg_fade_active_ && !trans_active_) {
+        draw_styled_textbox(renderer_, theme, textbox_prefs_, speaker_, line_, elapsed,
+                            waiting_ && line_fully_shown_, ended_, vis_chars);
+        render_quick_bar(theme);
+    }
 
     // Top-right translucent status pill (scenario + Auto/Skip + Log)
     SoftText &st = soft_text();

@@ -1,3 +1,9 @@
+## v1.9.23
+
+- Synced all 3 version strings to **`v1.9.23`** (fixed hardcoded `v1.9.10` subtitle and stale `kVersion = "1.9.16"` so subtitle and footer always read `kVersion`).
+- Auto-hid the dialogue box and quick bar during `bg_fade_active_ || trans_active_`.
+- Ported unified `OP_SHAKE(32)`, `OP_ZOOM(33)`, `OP_FX(34)`, and `OP_TRANSITION(35)` opcodes to match the rest of the Luminous Series.
+
 ## v1.9.22
 
 - Added `kMaxSeOggBytes` (`320 KB`) guard before `Mix_LoadWAV()` in `play_se()` / `play_env_se()` to skip 7 oversized SE clips (`324–703 KB`) that can stall or OOM the PSP.
