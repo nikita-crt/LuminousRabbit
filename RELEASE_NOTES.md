@@ -1,3 +1,12 @@
+## v1.9.31
+
+- **Instant memory-only Save/Load replay (`src/vn_engine.hpp`, `src/vn_engine.cpp`):** rewritten `load_state_file()` replays `0..saved.pc` purely in RAM (zero intermediate `IMG_Load()` / `Mix_LoadMUS()` / `Mix_LoadWAV()` Memory Stick reads), committing only the final visible BG, sprites, BGM, env SE, tone, camera, zoom, and CRT state.
+- **Choice-branch & scene-cut fidelity on load:** saves and restores `C <last_select>` (100% backward-compatible with older saves), restores `flags_` + `last_select_` before replay so `OP_IF`/`OP_JUMP` follow the played branch, and clears sprites on `OP_BLACKOUT` and location changes (`bXX` -> `bYY`) so zero ghost characters appear after loading.
+- No script rebuild required — just update **`EBOOT.PBP`** (via Luminous Hub or GitHub Releases).
+- Synced `kVersion` and `APP_VERSION` to **`1.9.31`**.
+
+---
+
 ## v1.9.30
 
 - **Implemented `OP_UPDATE` wipe/iris transitions (`src/vn_vm.cpp`, `src/vn_render.cpp`):** unlocks **1,463** real script transitions (`WIP_LR`, `WIP_RL`, `WIP_BT`, `WIP_TB`, `WIP_MOZV`/`MOZH`, `MOZCIR`, and custom fade durations) using zero-VRAM PSP-safe `fill()` curtains with deferred start clocks (`-1.f`), typewriter pause during transitions, and Confirm (`X`) completing active wipes without skipping unread dialogue.
