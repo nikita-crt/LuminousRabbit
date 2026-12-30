@@ -35,14 +35,16 @@ from pathlib import Path
 
 from setup_base import (
     detect_psp_roots as _core_detect_psp_roots,
+    enable_windows_dpi_awareness as _core_enable_dpi,
     is_psp_root as _core_is_psp_root,
+    launch_player_env as _core_player_env,
     make_ssl_context as _core_make_ssl_context,
     parse_version as _core_parse_version,
     resolve_psp_game_dir as _core_resolve_psp_game_dir,
 )
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.27"
+APP_VERSION = "1.9.28"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"
@@ -283,7 +285,6 @@ def find_tlg2png() -> Optional[Path]:
         resource_dir() / "bin" / exe,
         app_dir() / exe,
         app_dir() / "bin" / exe,
-        Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work/bin") / exe,
     ]
     for c in candidates:
         if c.is_file():
@@ -389,36 +390,7 @@ def _is_psp_root(path: Path) -> bool:
 
 
 def detect_psp_roots() -> list[Path]:
-    """Find connected PSP / PPSSPP Memory Stick roots containing a PSP/GAME/ directory."""
-    candidates: list[Path] = []
-    if os.name == "nt":
-        import string
-
-        for letter in string.ascii_uppercase:
-            root = Path(f"{letter}:\\")
-            if _is_psp_root(root):
-                candidates.append(root)
-    else:
-        for base in (Path("/media"), Path("/run/media"), Path("/mnt"), Path("/Volumes")):
-            if not base.is_dir():
-                continue
-            try:
-                for child in sorted(base.iterdir()):
-                    if not child.is_dir():
-                        continue
-                    # Only inspect mounted volumes under /run/media/<user>/<label>, never <user> itself.
-                    if base != Path("/run/media") and _is_psp_root(child):
-                        candidates.append(child)
-                    else:
-                        try:
-                            for sub in sorted(child.iterdir()):
-                                if _is_psp_root(sub):
-                                    candidates.append(sub)
-                        except OSError:
-                            pass
-            except OSError:
-                pass
-    return candidates
+    return _core_detect_psp_roots()
 
 
 def resolve_install_target(raw_path: Path) -> tuple[Path, bool]:
@@ -504,7 +476,6 @@ def _psp_root_for(target_dir: Path) -> Optional[Path]:
 def _find_local_psp_data_cache(exclude_data_dir: Path) -> Optional[Path]:
     """Locate an already-converted local psp_data/ folder for fast 1-click PSP syncing."""
     candidates = [
-        Path("/mnt/BIG_GAMES/YosugaNoSoraPSP-work/psp_data"),
         Path.home() / "LuminousRabbit-work" / "psp_data",
         Path.home() / "Desktop" / "LuminousRabbit" / "data",
         Path.home() / "LuminousRabbit" / "data",
@@ -1225,6 +1196,7 @@ def launch_gui() -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
+    _core_enable_dpi()
     root = tk.Tk()
     root.title("Luminous Rabbit Setup — Yosuga no Sora PSP & PC")
     root.geometry("760x620")
@@ -1848,6 +1820,7 @@ def main() -> int:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
     parser = argparse.ArgumentParser(description="Luminous Rabbit GUI/CLI Setup Tool")
     parser.add_argument("--cli", action="store_true", help="Run without GUI")
+    parser.add_argument("--version", action="version", version=f"LuminousRabbit Setup {APP_VERSION}")
     parser.add_argument("--game-dir", type=Path, help="Path to Yosuga no Sora PC copy")
     parser.add_argument("--out", type=Path, help="Destination folder (e.g. PSP/GAME/LuminousRabbit)")
     parser.add_argument("--no-voices", action="store_true", help="Skip voice.xp3 extraction")
