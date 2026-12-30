@@ -1,3 +1,14 @@
+## v1.9.30
+
+- **Implemented `OP_UPDATE` wipe/iris transitions (`src/vn_vm.cpp`, `src/vn_render.cpp`):** unlocks **1,463** real script transitions (`WIP_LR`, `WIP_RL`, `WIP_BT`, `WIP_TB`, `WIP_MOZV`/`MOZH`, `MOZCIR`, and custom fade durations) using zero-VRAM PSP-safe `fill()` curtains with deferred start clocks (`-1.f`), typewriter pause during transitions, and Confirm (`X`) completing active wipes without skipping unread dialogue.
+- **PSP VRAM & GU safety (`src/vn_engine.cpp`):** added `clamp_char_surface()` width guard (`<= 480 px`), `#ifdef __PSP__` 4-sprite VRAM slot cap (protects 5-character group scenes like `00_b003`), and `std::stable_sort` for deterministic Z-order.
+- No script rebuild required — just update **`EBOOT.PBP`** (via Luminous Hub or GitHub Releases).
+- Synced `kVersion` and `APP_VERSION` to **`1.9.30`**.
+
+> **Note:** No copyrighted game files are included. Supply your own PC copy of the game.
+
+---
+
 ## v1.9.29
 
 - **Fixed ghost characters & 2 MB PSP VRAM overflow across location cuts (`src/vn_vm.cpp`):** `OP_CG` now clears active character textures when transitioning between different `bXX*` location backgrounds (e.g. `b19a` → `b18a` / `b20a`), while preserving characters during same-room lighting swaps (`b02a` → `b02c`). Prevents lingering sprites from stacking past the PSP's 2 MB VRAM limit and dropping newly appearing characters (fixes **324** scene cuts across *Yosuga no Sora*).
