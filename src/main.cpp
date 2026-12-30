@@ -63,7 +63,7 @@ namespace {
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 272;
-constexpr const char *kVersion = "1.9.33";
+constexpr const char *kVersion = "1.9.34";
 
 // Lightweight crash log + unclean-exit breadcrumb (works on PSP, Linux & Windows).
 // Keeps crash.log at <data_dir>/crash.log and tracks last state in <data_dir>/last_session.txt.
@@ -2836,7 +2836,7 @@ int main(int argc, char **argv) {
                                           },
                                           t.footer_text, 10, 8);
 
-            constexpr int kTotalRows = 22;
+            constexpr int kTotalRows = 23;
             constexpr int kVisRows = 4;
             lr::clamp_scroll(box_sel, box_scroll, kTotalRows, kVisRows);
 

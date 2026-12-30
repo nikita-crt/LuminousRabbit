@@ -1,3 +1,10 @@
+## v1.9.34
+
+- **Fixed hidden `Screen Mode` option in Text Box & Audio Settings (`src/main.cpp`):** bumped `kTotalRows` from `22` to `23` to match `kBoxRows = 23` so row 22 (`Screen Mode: Original 4:3 / Cropped (Fill) / Stretched`) is now visible and selectable in the menu.
+- No script rebuild required — just update **`EBOOT.PBP`** (via Luminous Hub or GitHub Releases).
+
+---
+
 ## v1.9.33
 
 - **Camera `ActionWave` screen shakes (`tools/kag_compile.py`):** compiles all 150 `@action id=カメラ action=ActionWave` camera waves into real `OP_SHAKE = 32` instructions with authentic amplitude and `cycle * count` duration (comma-safe attribute parsing).
