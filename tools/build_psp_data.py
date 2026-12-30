@@ -103,9 +103,10 @@ def resize_bg(img: Image.Image) -> Image.Image:
 def resize_char(img: Image.Image) -> Image.Image:
     img = img.convert("RGBA")
     src_w, src_h = img.size
-    scale = PSP_H / src_h
+    scale = min(PSP_H / src_h, PSP_W / src_w)
     nw = max(1, round(src_w * scale))
-    return img.resize((nw, PSP_H), Image.Resampling.LANCZOS)
+    nh = max(1, round(src_h * scale))
+    return img.resize((nw, nh), Image.Resampling.LANCZOS)
 
 
 def _hidden_subprocess_kwargs() -> dict:

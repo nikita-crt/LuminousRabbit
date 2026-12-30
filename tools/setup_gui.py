@@ -44,7 +44,7 @@ from setup_base import (
 )
 from typing import Callable, Optional
 
-APP_VERSION = "1.9.32"
+APP_VERSION = "1.9.33"
 GITHUB_REPO = "nikita-crt/LuminousRabbit"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases"

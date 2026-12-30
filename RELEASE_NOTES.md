@@ -1,3 +1,12 @@
+## v1.9.33
+
+- **Camera `ActionWave` screen shakes (`tools/kag_compile.py`):** compiles all 150 `@action id=カメラ action=ActionWave` camera waves into real `OP_SHAKE = 32` instructions with authentic amplitude and `cycle * count` duration (comma-safe attribute parsing).
+- **Expanded transition rules & em-dash typography (`src/vn_vm.cpp`, `src/vn_engine.cpp`):** added `wip_mozlr`, `slide_l/r/t/b`, `slide_cg_l`, and `cloud_a` wipe mappings in `OP_UPDATE`, and preserved `U+2014`/`U+2015` (`—`) as true UTF-8 em-dashes in `to_ascii_safe()`.
+- **Converter sprite width cap (`tools/build_psp_data.py`):** `resize_char()` now scales by `min(272/h, 480/w)` to prevent wide sprites from exceeding PSP GU texture limits.
+- **Upgrade tip:** Update **`EBOOT.PBP`** and optionally run **Rebuild Scripts** in Luminous Hub (`v0.2.5+`) to enable all 150 camera shakes!
+
+---
+
 ## v1.9.32
 
 - **Deferred FX clocks & responsive transitions (`src/vn_engine.cpp`, `src/vn_vm.cpp`, `src/vn_render.cpp`):** defers `bg_fade`, `flash`, `camera`, `zoom`, `shake`, `char_fade`, `move_char`, and `trans_start` until the first rendered frame (`-1.f`/`-2.f`) so Memory Stick I/O never eats animations; pauses typewriter/Auto Mode during active transitions and lets Confirm (`X`) finish transitions immediately without skipping unread dialogue. Also wired decaying `OP_SHAKE` camera offset into `vn_render.cpp`.
