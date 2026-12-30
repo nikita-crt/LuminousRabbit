@@ -19,6 +19,8 @@ Bring your legal PC copy of **Yosuga no Sora** (KiriKiri 2 `.xp3`) to **PSP**, *
 >
 > *Yosuga no Sora* is an adult visual novel (**18+ / NSFW**) containing sexually explicit scenes and **sensitive themes** (including incestuous relationships, grief/loss, and mature dramatic situations).
 >
+**Supported PC version:** *Yosuga no Sora* — PC Windows edition with KiriKiri 2 (`.xp3`) archives (English fan-translation / original JP).
+
 > This repository contains **ZERO copyrighted, NSFW, or explicit game content** — only original MIT-licensed engine code, conversion tools, open-source fonts, documentation, and original branding. You must supply your own legally obtained PC copy to build and run it.
 
 ---
